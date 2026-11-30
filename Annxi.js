@@ -52,8 +52,8 @@ const ruleOptionsEnable = {
 // 定义前置规则
 const prefixRules = [
   // 私有网络直连
-  'RULE-SET,private,直连',
-  'RULE-SET,private_ip,直连,no-resolve',
+  'RULE-SET,private,DIRECT',
+  'RULE-SET,private_ip,DIRECT,no-resolve',
 ];
 
 // 国内大厂与常用服务精细直连规则
@@ -1728,7 +1728,7 @@ const chinaDNS = [
 ];
 const douyinDNS = ['180.184.1.1#直连', '180.184.2.2#直连'];
 const policyDNS = (group) => [
-  `https://cloudflare-dns.com/dns-query#${group}`,
+  `1.1.1.1#${group}`,
   `https://dns.google/dns-query#${group}`,
 ];
 const foreignDNS = policyDNS('默认代理');
@@ -1878,7 +1878,7 @@ function createHostFinder(hostEntries) {
   };
 }
 
-function applyHostsToProxies(proxies, hosts) {
+function applyHostsToProxies(proxies, hosts, shouldRewrite) {
   if (!hosts || typeof hosts !== 'object') return proxies;
 
   const hostEntries = Object.entries(hosts)
@@ -1917,6 +1917,8 @@ function applyHostsToProxies(proxies, hosts) {
 
   return proxies.map((proxy) => {
     if (typeof proxy.server !== 'string') return proxy;
+    if (shouldRewrite && !shouldRewrite(proxy.server)) return proxy;
+
     const server = resolve(proxy.server);
     return server === proxy.server ? proxy : { ...proxy, server };
   });
@@ -1993,30 +1995,32 @@ function simplifyDomainPolicy(policy) {
  * 1. proxy-server-nameserver 有且仅有一个 DNS 并且该 DNS 包含非空的 listen 值
  * 2. proxy-server-nameserver 有且仅有一个 DNS 并且该 DNS 包含 127.0.0.1 并且 listen 包含 0.0.0.0
  */
+function isLocalListenDns(dns, listenValue) {
+  const value = String(dns ?? '').toLowerCase();
+  if (value.length === 0) return false;
+
+  if (value.includes('127.0.0.1')) return true;
+
+  if (typeof listenValue !== 'string' || listenValue.length === 0) return false;
+
+  return value.includes(listenValue.toLowerCase());
+}
+
+function isSingleLocalListenDns(dnsValue, listenValue) {
+  const dnsList = (Array.isArray(dnsValue) ? dnsValue : [dnsValue]).filter(
+    (value) => String(value ?? '').trim() !== '',
+  );
+
+  return dnsList.length === 1 && isLocalListenDns(dnsList[0], listenValue);
+}
+
 function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   const minimalModeEnabled = ruleOptionsEnable.极简国内外分流模式;
   const originalDnsConfig = config.dns || {};
-  const listenMatch =
-    typeof originalDnsConfig.listen === 'string'
-      ? originalDnsConfig.listen.trim().toLowerCase().match(/^(?:\[([^\]]*)\]|([^:]*)):(\d+)$/)
-      : null;
-  const listenHost = listenMatch ? canonicalIp(listenMatch[1] ?? listenMatch[2]) : '';
-  const listenPort = listenMatch?.[3] ?? '';
-  const isLoopbackHost = (host) => host === '127.0.0.1' || host === '::1' || host === 'localhost';
-  const isListenDns = (dns) => {
-    if (!listenPort || dns == null) return false;
-    const raw = String(dns).trim().toLowerCase().split('#', 1)[0].trim();
-    const m = raw.match(/^(?:(udp|tcp):\/\/)?(?:[^/?#@]*@)?(?:\[([^\]]*)\]|([^:/?#]+))(?::(\d+))?(?:[/?]|$)/);
-    if (!m || (m[4] || '53') !== listenPort) return false;
-    const host = canonicalIp(m[2] ?? m[3]);
-    return (
-      host === listenHost ||
-      (isLoopbackHost(host) &&
-        (listenHost === '' || listenHost === '0.0.0.0' || listenHost === '::' || isLoopbackHost(listenHost)))
-    );
-  };
-
+  const listenValue = originalDnsConfig['listen'];
   const rawProxyServerNameservers = originalDnsConfig['proxy-server-nameserver'];
+  const rawProxyServerPolicy = originalDnsConfig['proxy-server-nameserver-policy'];
+
   const proxyServerNameservers = (
     Array.isArray(rawProxyServerNameservers)
       ? rawProxyServerNameservers
@@ -2024,11 +2028,47 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
         ? []
         : [rawProxyServerNameservers]
   ).filter((dns) => String(dns ?? '').trim() !== '');
-  const proxyPolicyValues = Object.values(originalDnsConfig['proxy-server-nameserver-policy'] || {}).flat();
 
-  const shouldRewriteByHosts = [...proxyServerNameservers, ...proxyPolicyValues].some(isListenDns);
+  const isProxyServerNameserverEmpty = proxyServerNameservers.length === 0;
+  const shouldRewriteByListen = isSingleLocalListenDns(proxyServerNameservers, listenValue);
 
-  const mappedProxies = shouldRewriteByHosts ? applyHostsToProxies(filteredProxies, config.hosts) : filteredProxies;
+  const originalProxyDomains = new Set(
+    filteredProxies
+      .filter((proxy) => typeof proxy.server === 'string')
+      .map((proxy) => proxy.server.toLowerCase())
+      .filter((server) => !isIpAddress(server)),
+  );
+
+  const isOriginalProxyDomain = createDomainMatcher(originalProxyDomains);
+
+  const policyNodeEntries = (
+    rawProxyServerPolicy && typeof rawProxyServerPolicy === 'object' ? Object.entries(rawProxyServerPolicy) : []
+  ).filter(([domain]) => isOriginalProxyDomain(domain));
+
+  const localListenPolicyEntries = policyNodeEntries.filter(([, dns]) => isSingleLocalListenDns(dns, listenValue));
+
+  const shouldRewriteByPolicy = !isProxyServerNameserverEmpty && localListenPolicyEntries.length > 0;
+  const shouldRewriteAllByHosts = isProxyServerNameserverEmpty || shouldRewriteByListen;
+
+  const isPolicyScopedServer = (server) =>
+    localListenPolicyEntries.some(([pattern]) => matchDomainPattern(pattern, server));
+
+  let mappedProxies = filteredProxies;
+  if (shouldRewriteAllByHosts) {
+    mappedProxies = applyHostsToProxies(filteredProxies, config.hosts);
+  } else if (shouldRewriteByPolicy) {
+    mappedProxies = applyHostsToProxies(filteredProxies, config.hosts, isPolicyScopedServer);
+  }
+
+  const rewrittenDomains = new Set();
+  filteredProxies.forEach((proxy, index) => {
+    const source = proxy.server;
+    const target = mappedProxies[index].server;
+    if (typeof source !== 'string' || typeof target !== 'string' || source === target) return;
+
+    rewrittenDomains.add(source.toLowerCase());
+    rewrittenDomains.add(target.toLowerCase());
+  });
 
   const proxyDomains = new Set(
     mappedProxies
@@ -2043,6 +2083,8 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
     const value = String(dns).trim().toLowerCase();
     if (value === 'system' || value === 'system://') return true;
 
+    if (isLocalListenDns(value, listenValue)) return true;
+
     const host = dnsHost(value);
     return commonDnsIps.has(canonicalIp(host)) || commonDnsKeywords.some((keyword) => host.includes(keyword));
   };
@@ -2051,7 +2093,7 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
     ...new Set(
       [...(originalDnsConfig['nameserver'] || []), ...proxyServerNameservers]
         .map(stripDnsSuffix)
-        .filter((dns) => dns.length > 0 && !isCommonDns(dns) && !isListenDns(dns)),
+        .filter((dns) => dns.length > 0 && !isCommonDns(dns)),
     ),
   ];
 
@@ -2062,20 +2104,25 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   })) {
     if (!matchProxyDomain(domain) || dns == null) continue;
 
+    if (isSingleLocalListenDns(dns, listenValue)) continue;
+
     const stripedDns = Array.isArray(dns)
-      ? dns.map(stripDnsSuffix).filter((d) => d.length > 0 && !isListenDns(d))
+      ? dns.map(stripDnsSuffix).filter((d) => d.length > 0 && !isLocalListenDns(d, listenValue))
       : stripDnsSuffix(dns);
-    if (Array.isArray(stripedDns) ? stripedDns.length === 0 : !stripedDns || isListenDns(stripedDns)) continue;
+    if (Array.isArray(stripedDns) ? stripedDns.length === 0 : !stripedDns || isLocalListenDns(stripedDns, listenValue))
+      continue;
 
     matchedProxyPolicy[domain] = stripedDns;
   }
 
+  const coveredPolicyPatterns = [...policyNodeEntries.map(([pattern]) => pattern), ...Object.keys(matchedProxyPolicy)];
+  const isPolicyCovered = (domain) => coveredPolicyPatterns.some((pattern) => matchDomainPattern(pattern, domain));
+
   if (privateDNS.length > 0) {
-    const coveredPatterns = Object.keys(matchedProxyPolicy);
     for (const domain of proxyDomains) {
-      if (!coveredPatterns.some((pattern) => matchDomainPattern(pattern, domain))) {
-        matchedProxyPolicy[domain] = privateDNS;
-      }
+      if (rewrittenDomains.has(domain) || isPolicyCovered(domain)) continue;
+
+      matchedProxyPolicy[domain] = privateDNS;
     }
   }
 
@@ -2091,6 +2138,7 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
 
   // 动态构建策略组联动 DNS Policy
   const nameserverPolicy = {
+    '*': 'system',
     'rule-set:private': 'system',
     'rule-set:douyin': douyinDNS,
   };
@@ -2154,7 +2202,6 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
     'dns.alidns.com': ['223.5.5.5', '223.6.6.6', '2400:3200::1', '2400:3200:baba::1'],
     'doh.pub': ['1.12.12.12', '120.53.53.53', '2402:4e00::', '2402:4e00:1::'],
     'doh.360.cn': ['101.226.4.6', '218.30.118.6', '2400:8800:1::6'],
-    'cloudflare-dns.com': ['1.1.1.1', '1.0.0.1'],
     'dns.google': ['8.8.8.8', '8.8.4.4'],
 
     // 解决谷歌商店无法下载的问题
@@ -2195,6 +2242,25 @@ function main(config) {
 
   newConfig['dns'] = dns;
   newConfig['hosts'] = hosts;
+
+  newConfig['rules'] = [
+    ...prefixRules,
+    ...priorityRules,
+    ...directRules,
+    ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuic : []),
+
+    ...functionalRules,
+    'RULE-SET,geolocation-!cn,默认代理',
+    'RULE-SET,cn_ip,直连',
+    'RULE-SET,private_ip,DIRECT',
+
+    ...functionalIpRules,
+
+    // 兜底规则
+    'MATCH,默认代理',
+    'NETWORK,UDP,REJECT',
+  ];
+
   newConfig['mixed-port'] = 7890;
   newConfig['allow-lan'] = true;
   newConfig['ipv6'] = true;
@@ -2220,7 +2286,7 @@ function main(config) {
     'write-to-system': false,
     server: 'ntp.aliyun.com',
     port: 123,
-    interval: 60,
+    interval: 360,
   };
 
   newConfig['sniffer'] = {
@@ -2281,23 +2347,6 @@ function main(config) {
   newConfig['proxies'] = [...mappedProxies, ...directProxies];
   newConfig['proxy-groups'] = [globalGroup, ...orderedSubGroups];
   newConfig['rule-providers'] = finalRuleProviders;
-
-  newConfig['rules'] = [
-    ...prefixRules,
-    ...priorityRules,
-    ...directRules,
-    ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuic : []),
-
-    ...functionalRules,
-    'RULE-SET,geolocation-!cn,默认代理',
-    'RULE-SET,cn_ip,直连',
-    'RULE-SET,private_ip,直连',
-
-    ...functionalIpRules,
-
-    // 兜底规则
-    'MATCH,默认代理',
-  ];
 
   return newConfig;
 }

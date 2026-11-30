@@ -1878,7 +1878,7 @@ function createHostFinder(hostEntries) {
   };
 }
 
-function applyHostsToProxies(proxies, hosts, shouldRewrite) {
+function applyHostsToProxies(proxies, hosts, onRewrite) {
   if (!hosts || typeof hosts !== 'object') return proxies;
 
   const hostEntries = Object.entries(hosts)
@@ -1917,10 +1917,11 @@ function applyHostsToProxies(proxies, hosts, shouldRewrite) {
 
   return proxies.map((proxy) => {
     if (typeof proxy.server !== 'string') return proxy;
-    if (shouldRewrite && !shouldRewrite(proxy.server)) return proxy;
-
     const server = resolve(proxy.server);
-    return server === proxy.server ? proxy : { ...proxy, server };
+    if (server === proxy.server) return proxy;
+
+    if (onRewrite) onRewrite(proxy.server, server);
+    return { ...proxy, server };
   });
 }
 
@@ -2018,19 +2019,22 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   const minimalModeEnabled = ruleOptionsEnable.极简国内外分流模式;
   const originalDnsConfig = config.dns || {};
   const listenValue = originalDnsConfig['listen'];
-  const rawProxyServerNameservers = originalDnsConfig['proxy-server-nameserver'];
-  const rawProxyServerPolicy = originalDnsConfig['proxy-server-nameserver-policy'];
 
-  const proxyServerNameservers = (
-    Array.isArray(rawProxyServerNameservers)
-      ? rawProxyServerNameservers
-      : rawProxyServerNameservers === undefined || rawProxyServerNameservers === null
-        ? []
-        : [rawProxyServerNameservers]
-  ).filter((dns) => String(dns ?? '').trim() !== '');
+  const normalizeDnsList = (raw) =>
+    (Array.isArray(raw) ? raw : raw === undefined || raw === null ? [] : [raw]).filter(
+      (dns) => String(dns ?? '').trim() !== '',
+    );
 
-  const isProxyServerNameserverEmpty = proxyServerNameservers.length === 0;
-  const shouldRewriteByListen = isSingleLocalListenDns(proxyServerNameservers, listenValue);
+  const toPolicyEntries = (raw) => (raw && typeof raw === 'object' ? Object.entries(raw) : []);
+
+  const proxyServerNameservers = normalizeDnsList(originalDnsConfig['proxy-server-nameserver']);
+  const hasProxyServerNameserver = proxyServerNameservers.length > 0;
+
+  const policyEntries = toPolicyEntries(
+    hasProxyServerNameserver
+      ? originalDnsConfig['proxy-server-nameserver-policy']
+      : originalDnsConfig['nameserver-policy'],
+  );
 
   const originalProxyDomains = new Set(
     filteredProxies
@@ -2041,34 +2045,19 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
 
   const isOriginalProxyDomain = createDomainMatcher(originalProxyDomains);
 
-  const policyNodeEntries = (
-    rawProxyServerPolicy && typeof rawProxyServerPolicy === 'object' ? Object.entries(rawProxyServerPolicy) : []
-  ).filter(([domain]) => isOriginalProxyDomain(domain));
+  const shouldRewriteByPolicy = policyEntries
+    .filter(([domain]) => isOriginalProxyDomain(domain))
+    .some(([, dns]) => isSingleLocalListenDns(dns, listenValue));
 
-  const localListenPolicyEntries = policyNodeEntries.filter(([, dns]) => isSingleLocalListenDns(dns, listenValue));
+  const shouldRewriteByHosts =
+    !hasProxyServerNameserver || isSingleLocalListenDns(proxyServerNameservers, listenValue) || shouldRewriteByPolicy;
 
-  const shouldRewriteByPolicy = !isProxyServerNameserverEmpty && localListenPolicyEntries.length > 0;
-  const shouldRewriteAllByHosts = isProxyServerNameserverEmpty || shouldRewriteByListen;
-
-  const isPolicyScopedServer = (server) =>
-    localListenPolicyEntries.some(([pattern]) => matchDomainPattern(pattern, server));
-
-  let mappedProxies = filteredProxies;
-  if (shouldRewriteAllByHosts) {
-    mappedProxies = applyHostsToProxies(filteredProxies, config.hosts);
-  } else if (shouldRewriteByPolicy) {
-    mappedProxies = applyHostsToProxies(filteredProxies, config.hosts, isPolicyScopedServer);
-  }
-
-  const rewrittenDomains = new Set();
-  filteredProxies.forEach((proxy, index) => {
-    const source = proxy.server;
-    const target = mappedProxies[index].server;
-    if (typeof source !== 'string' || typeof target !== 'string' || source === target) return;
-
-    rewrittenDomains.add(source.toLowerCase());
-    rewrittenDomains.add(target.toLowerCase());
-  });
+  const rewriteTargets = new Set();
+  const mappedProxies = shouldRewriteByHosts
+    ? applyHostsToProxies(filteredProxies, config.hosts, (source, target) => {
+        if (source.toLowerCase() !== target.toLowerCase()) rewriteTargets.add(target.toLowerCase());
+      })
+    : filteredProxies;
 
   const proxyDomains = new Set(
     mappedProxies
@@ -2091,20 +2080,21 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
 
   const privateDNS = [
     ...new Set(
-      [...(originalDnsConfig['nameserver'] || []), ...proxyServerNameservers]
+      (hasProxyServerNameserver ? proxyServerNameservers : normalizeDnsList(originalDnsConfig['nameserver']))
         .map(stripDnsSuffix)
         .filter((dns) => dns.length > 0 && !isCommonDns(dns)),
     ),
   ];
 
   const matchedProxyPolicy = {};
-  for (const [domain, dns] of Object.entries({
-    ...originalDnsConfig['nameserver-policy'],
-    ...originalDnsConfig['proxy-server-nameserver-policy'],
-  })) {
+  const discardedPolicyPatterns = [];
+  for (const [domain, dns] of policyEntries) {
     if (!matchProxyDomain(domain) || dns == null) continue;
 
-    if (isSingleLocalListenDns(dns, listenValue)) continue;
+    if (isSingleLocalListenDns(dns, listenValue)) {
+      discardedPolicyPatterns.push(domain);
+      continue;
+    }
 
     const stripedDns = Array.isArray(dns)
       ? dns.map(stripDnsSuffix).filter((d) => d.length > 0 && !isLocalListenDns(d, listenValue))
@@ -2115,12 +2105,12 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
     matchedProxyPolicy[domain] = stripedDns;
   }
 
-  const coveredPolicyPatterns = [...policyNodeEntries.map(([pattern]) => pattern), ...Object.keys(matchedProxyPolicy)];
+  const coveredPolicyDomains = [...discardedPolicyPatterns, ...Object.keys(matchedProxyPolicy)];
   const isPolicyCovered = (domain) => coveredPolicyPatterns.some((pattern) => matchDomainPattern(pattern, domain));
 
   if (privateDNS.length > 0) {
     for (const domain of proxyDomains) {
-      if (rewrittenDomains.has(domain) || isPolicyCovered(domain)) continue;
+      if (rewriteTargets.has(domain) || isPolicyCovered(domain)) continue;
 
       matchedProxyPolicy[domain] = privateDNS;
     }

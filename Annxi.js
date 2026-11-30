@@ -52,8 +52,8 @@ const ruleOptionsEnable = {
 // 定义前置规则
 const prefixRules = [
   // 私有网络直连
-  'RULE-SET,private,DIRECT',
-  'RULE-SET,private_ip,DIRECT,no-resolve',
+  'RULE-SET,private,直连',
+  'RULE-SET,private_ip,直连,no-resolve',
 ];
 
 // 国内大厂与常用服务精细直连规则
@@ -373,9 +373,9 @@ const baseRuleProviders = {
   },
 };
 
-// 策略组公共配置（默认全局自动选择/自动回退/负载均衡延迟上限 1000ms）
+// 策略组公共配置
 const groupBaseOption = {
-  timeout: 1000,
+  timeout: 5000,
   url: 'https://www.apple.com/library/test/success.html',
   'max-failed-times': 3,
   'empty-fallback': 'REJECT',
@@ -968,18 +968,11 @@ function sortByGroupOrder(services) {
     .map((entry) => entry.svc);
 }
 
-const apacRegionNames = new Set(['香港', '台湾', '日本', '新加坡']);
-
-function getRegionTimeout(name) {
-  return apacRegionNames.has(name) ? 500 : 1000;
-}
-
 function createRegionGroup(name, icon, proxies, userNodes) {
   const generateRegionAutoSelectEnabled = ruleOptionsEnable.生成地区自动选择组 || ruleOptionsEnable.隐藏地区手动选择组;
   const generateRegionFallbackEnabled = ruleOptionsEnable.生成地区自动回退组;
   const generateRegionLoadBalanceEnabled = ruleOptionsEnable.生成地区负载均衡组;
   const hideManualSelectGroupEnabled = ruleOptionsEnable.隐藏地区手动选择组;
-  const regionTimeout = getRegionTimeout(name);
 
   const region = userNodes ? { 'x-region': name } : {};
   const regionNodes = userNodes?.length ? { 'x-region-nodes': userNodes } : {};
@@ -991,7 +984,6 @@ function createRegionGroup(name, icon, proxies, userNodes) {
     const urlTestName = `${name}-自动选择`;
     extraGroups.push({
       ...urlTestBaseOption,
-      timeout: regionTimeout,
       name: urlTestName,
       ...region,
       proxies,
@@ -1003,7 +995,6 @@ function createRegionGroup(name, icon, proxies, userNodes) {
     const fallbackName = `${name}-自动回退`;
     extraGroups.push({
       ...fallbackBaseOption,
-      timeout: regionTimeout,
       name: fallbackName,
       ...region,
       proxies,
@@ -1015,7 +1006,6 @@ function createRegionGroup(name, icon, proxies, userNodes) {
     const lbName = `${name}-负载均衡`;
     extraGroups.push({
       ...loadBalanceBaseOption,
-      timeout: regionTimeout,
       name: lbName,
       ...region,
       proxies,
@@ -1026,7 +1016,6 @@ function createRegionGroup(name, icon, proxies, userNodes) {
   return [
     {
       ...selectBaseOption,
-      timeout: regionTimeout,
       name,
       icon,
       ...region,
@@ -1287,16 +1276,11 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     };
   }
 
-  const standardDefaultProxies = [...(hideManualSelectGroupEnabled ? [] : groupNamesOfSelect), ...baseGroupNames];
+  const standardDefaultProxies = [...groupNamesOfSelect, ...baseGroupNames];
   functionalGroups.push({
     ...selectBaseOption,
     name: '默认代理',
-    proxies:
-      standardDefaultProxies.length > 0
-        ? standardDefaultProxies
-        : allProxiesNames.length > 0
-          ? allProxiesNames
-          : ['DIRECT'],
+    proxies: standardDefaultProxies.length > 0 ? standardDefaultProxies : ['DIRECT'],
     icon: `${iconBaseUrl}Proxy.svg`,
   });
 
@@ -1333,7 +1317,7 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
           : [
               '默认代理',
               ...baseGroupNames,
-              ...(hideManualSelectGroupEnabled ? [] : groupNamesOfSelect),
+              ...groupNamesOfSelect,
               ...(addAllNodesToServiceGroupsEnabled ? allProxiesNames : []),
               ...(svc.direct ? ['直连'] : []),
             ];
@@ -1695,8 +1679,38 @@ const commonDnsList = [
   'dns.apple',
 ];
 
-const commonDnsIps = new Set(commonDnsList.filter(isIpAddress));
+const commonDnsIps = new Set(commonDnsList.filter(isIpAddress).map(canonicalIp));
 const commonDnsKeywords = commonDnsList.filter((dns) => !isIpAddress(dns));
+
+function canonicalIp(ip) {
+  if (!ip.includes(':')) return ip;
+  const halves = ip.split('::');
+  if (halves.length > 2) return ip;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const fill = 8 - head.length - tail.length;
+  if (halves.length === 2 ? fill < 1 : fill !== 0) return ip;
+  const groups = [...head, ...Array(halves.length === 2 ? fill : 0).fill('0'), ...tail];
+  if (!groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return ip;
+  const parts = groups.map((group) => parseInt(group, 16).toString(16));
+  let bestStart = -1;
+  let bestLength = 1;
+  for (let i = 0; i < 8; ) {
+    if (parts[i] !== '0') {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < 8 && parts[j] === '0') j++;
+    if (j - i > bestLength) {
+      bestStart = i;
+      bestLength = j - i;
+    }
+    i = j;
+  }
+  if (bestStart < 0) return parts.join(':');
+  return `${parts.slice(0, bestStart).join(':')}::${parts.slice(bestStart + bestLength).join(':')}`;
+}
 
 function dnsHost(dns) {
   let host = dns.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#]/, 1)[0];
@@ -1982,9 +1996,27 @@ function simplifyDomainPolicy(policy) {
 function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   const minimalModeEnabled = ruleOptionsEnable.极简国内外分流模式;
   const originalDnsConfig = config.dns || {};
-  const listenValue = originalDnsConfig['listen'];
-  const rawProxyServerNameservers = originalDnsConfig['proxy-server-nameserver'];
+  const listenMatch =
+    typeof originalDnsConfig.listen === 'string'
+      ? originalDnsConfig.listen.trim().toLowerCase().match(/^(?:\[([^\]]*)\]|([^:]*)):(\d+)$/)
+      : null;
+  const listenHost = listenMatch ? canonicalIp(listenMatch[1] ?? listenMatch[2]) : '';
+  const listenPort = listenMatch?.[3] ?? '';
+  const isLoopbackHost = (host) => host === '127.0.0.1' || host === '::1' || host === 'localhost';
+  const isListenDns = (dns) => {
+    if (!listenPort || dns == null) return false;
+    const raw = String(dns).trim().toLowerCase().split('#', 1)[0].trim();
+    const m = raw.match(/^(?:(udp|tcp):\/\/)?(?:[^/?#@]*@)?(?:\[([^\]]*)\]|([^:/?#]+))(?::(\d+))?(?:[/?]|$)/);
+    if (!m || (m[4] || '53') !== listenPort) return false;
+    const host = canonicalIp(m[2] ?? m[3]);
+    return (
+      host === listenHost ||
+      (isLoopbackHost(host) &&
+        (listenHost === '' || listenHost === '0.0.0.0' || listenHost === '::' || isLoopbackHost(listenHost)))
+    );
+  };
 
+  const rawProxyServerNameservers = originalDnsConfig['proxy-server-nameserver'];
   const proxyServerNameservers = (
     Array.isArray(rawProxyServerNameservers)
       ? rawProxyServerNameservers
@@ -1992,14 +2024,9 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
         ? []
         : [rawProxyServerNameservers]
   ).filter((dns) => String(dns ?? '').trim() !== '');
+  const proxyPolicyValues = Object.values(originalDnsConfig['proxy-server-nameserver-policy'] || {}).flat();
 
-  const shouldRewriteByHosts =
-    proxyServerNameservers.length === 1 &&
-    typeof listenValue === 'string' &&
-    listenValue.length > 0 &&
-    (proxyServerNameservers.some((dns) => String(dns).toLowerCase().includes(listenValue.toLowerCase())) ||
-      (listenValue.includes('0.0.0.0') &&
-        proxyServerNameservers.some((dns) => String(dns).toLowerCase().includes('127.0.0.1'))));
+  const shouldRewriteByHosts = [...proxyServerNameservers, ...proxyPolicyValues].some(isListenDns);
 
   const mappedProxies = shouldRewriteByHosts ? applyHostsToProxies(filteredProxies, config.hosts) : filteredProxies;
 
@@ -2011,21 +2038,20 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   );
 
   const matchProxyDomain = createDomainMatcher(proxyDomains);
-  const privateProxyServerNameservers = shouldRewriteByHosts ? [] : proxyServerNameservers;
 
   const isCommonDns = (dns) => {
     const value = String(dns).trim().toLowerCase();
     if (value === 'system' || value === 'system://') return true;
 
     const host = dnsHost(value);
-    return commonDnsIps.has(host) || commonDnsKeywords.some((keyword) => host.includes(keyword));
+    return commonDnsIps.has(canonicalIp(host)) || commonDnsKeywords.some((keyword) => host.includes(keyword));
   };
 
   const privateDNS = [
     ...new Set(
-      [...(originalDnsConfig['nameserver'] || []), ...privateProxyServerNameservers]
+      [...(originalDnsConfig['nameserver'] || []), ...proxyServerNameservers]
         .map(stripDnsSuffix)
-        .filter((dns) => dns.length > 0 && !isCommonDns(dns)),
+        .filter((dns) => dns.length > 0 && !isCommonDns(dns) && !isListenDns(dns)),
     ),
   ];
 
@@ -2034,10 +2060,12 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
     ...originalDnsConfig['nameserver-policy'],
     ...originalDnsConfig['proxy-server-nameserver-policy'],
   })) {
-    if (!matchProxyDomain(domain)) continue;
+    if (!matchProxyDomain(domain) || dns == null) continue;
 
-    const stripedDns = Array.isArray(dns) ? dns.map(stripDnsSuffix).filter((d) => d.length > 0) : stripDnsSuffix(dns);
-    if (Array.isArray(stripedDns) && stripedDns.length === 0) continue;
+    const stripedDns = Array.isArray(dns)
+      ? dns.map(stripDnsSuffix).filter((d) => d.length > 0 && !isListenDns(d))
+      : stripDnsSuffix(dns);
+    if (Array.isArray(stripedDns) ? stripedDns.length === 0 : !stripedDns || isListenDns(stripedDns)) continue;
 
     matchedProxyPolicy[domain] = stripedDns;
   }
@@ -2063,7 +2091,6 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
 
   // 动态构建策略组联动 DNS Policy
   const nameserverPolicy = {
-    '*': 'system',
     'rule-set:private': 'system',
     'rule-set:douyin': douyinDNS,
   };
@@ -2168,25 +2195,6 @@ function main(config) {
 
   newConfig['dns'] = dns;
   newConfig['hosts'] = hosts;
-
-  newConfig['rules'] = [
-    ...prefixRules,
-    ...priorityRules,
-    ...directRules,
-    ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuic : []),
-
-    ...functionalRules,
-    'RULE-SET,geolocation-!cn,默认代理',
-    'RULE-SET,cn_ip,直连',
-    'RULE-SET,private_ip,DIRECT',
-
-    ...functionalIpRules,
-
-    // 兜底规则
-    'MATCH,默认代理',
-    'NETWORK,UDP,REJECT',
-  ];
-
   newConfig['mixed-port'] = 7890;
   newConfig['allow-lan'] = true;
   newConfig['ipv6'] = true;
@@ -2212,7 +2220,7 @@ function main(config) {
     'write-to-system': false,
     server: 'ntp.aliyun.com',
     port: 123,
-    interval: 360,
+    interval: 60,
   };
 
   newConfig['sniffer'] = {
@@ -2273,6 +2281,23 @@ function main(config) {
   newConfig['proxies'] = [...mappedProxies, ...directProxies];
   newConfig['proxy-groups'] = [globalGroup, ...orderedSubGroups];
   newConfig['rule-providers'] = finalRuleProviders;
+
+  newConfig['rules'] = [
+    ...prefixRules,
+    ...priorityRules,
+    ...directRules,
+    ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuic : []),
+
+    ...functionalRules,
+    'RULE-SET,geolocation-!cn,默认代理',
+    'RULE-SET,cn_ip,直连',
+    'RULE-SET,private_ip,直连',
+
+    ...functionalIpRules,
+
+    // 兜底规则
+    'MATCH,默认代理',
+  ];
 
   return newConfig;
 }

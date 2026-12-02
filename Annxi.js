@@ -26,11 +26,21 @@ const ruleOptionsEnable = {
   Google: true, // Google服务
   Telegram: true, // Telegram通讯软件
   Twitter: true, // Twitter社交平台
+  Reddit: true, // Reddit论坛
   TikTok: true, // TikTok视频平台
   Meta: true, // Meta服务
   Emby: true, // Emby媒体服务
   EHentai: true, // E-Hentai网站
   AdBlock: true, // 广告拦截
+
+  // 地区策略组
+  香港: true, // 香港地区策略组
+  台湾: true, // 台湾地区策略组
+  日本: true, // 日本地区策略组
+  新加坡: true, // 新加坡地区策略组
+  美国: true, // 美国地区策略组
+  韩国: false, // 韩国地区策略组
+  欧洲: true, // 欧洲地区策略组
 
   // 以下为非分流策略配置
   极简国内外分流模式: false, // 是否启用极简国内外分流模式
@@ -181,6 +191,13 @@ const regionDefinitions = [
     default: true,
   },
   {
+    name: '韩国',
+    flag: '🇰🇷',
+    regex: /🇰🇷|韩国|南韩|首尔|釜山|(?<![A-Za-z])(?:KR|KOR)(?![A-Za-z])|korea|seoul/i,
+    icon: `${iconBaseUrl}Korea.svg`,
+    default: false,
+  },
+  {
     name: '欧洲',
     flag: '🇪🇺',
     regex:
@@ -223,9 +240,14 @@ const allAvailableRegions = [...regionDefinitions, ...customRegionDefinitions];
 
 const enabledRegionNames =
   typeof bettboxRegions !== 'undefined' && Array.isArray(bettboxRegions) ? new Set(bettboxRegions) : null;
-const activeRegionDefinitions = allAvailableRegions.filter((region) =>
-  enabledRegionNames ? enabledRegionNames.has(region.name) : region.default !== false,
-);
+const isRegionGroupEnabled = (region) =>
+  enabledRegionNames
+    ? enabledRegionNames.has(region.name)
+    : Object.prototype.hasOwnProperty.call(ruleOptionsEnable, region.name)
+      ? ruleOptionsEnable[region.name] !== false
+      : region.default !== false;
+
+const activeRegionDefinitions = allAvailableRegions.filter((region) => isRegionGroupEnabled(region));
 
 // 高低倍率策略组定义（精确边界匹配，避免 x09 / Max0 误判）
 const lowRateRegionName = '低倍率节点';
@@ -446,6 +468,13 @@ const baseGroups = [
   },
 ];
 
+const regionServiceConfigs = allAvailableRegions.map((region) => ({
+  name: region.name,
+  baseOption: selectBaseOption,
+  icon: region.icon,
+  isRegionGroup: true,
+}));
+
 // 定义分流策略组配置
 const serviceConfigs = [
   ...baseGroups,
@@ -572,6 +601,20 @@ const serviceConfigs = [
     ipRules: ['RULE-SET,twitter_ip,Twitter'],
   },
   {
+    name: 'Reddit',
+    baseOption: selectBaseOption,
+    providers: {
+      reddit: {
+        ...ruleProviderCommonDomain,
+        url: `${ruleSetBaseUrl}geosite/reddit.mrs`,
+        path: './ruleset/reddit.mrs',
+        'path-in-bundle': 'geo/geosite/reddit.mrs',
+      },
+    },
+    icon: `${iconBaseUrl}Reddit.svg`,
+    rules: ['RULE-SET,reddit,Reddit'],
+  },
+  {
     name: 'TikTok',
     baseOption: selectBaseOption,
     defaultSelected: '日本',
@@ -661,6 +704,7 @@ const serviceConfigs = [
     icon: `${iconBaseUrl}AdBlock.svg`,
     rules: ['RULE-SET,category-ads,AdBlock'],
   },
+  ...regionServiceConfigs,
 ];
 
 // 适配 Bettbox 策略组开关与排序/自定义路由/节点地区预览
@@ -926,7 +970,7 @@ function filterAndNormalizeProxies(config) {
 const groupOrderKeys = (() => {
   if (!groupOrder.length) return null;
 
-  const serviceNames = serviceConfigs.map((svc) => svc.name);
+  const serviceNames = serviceConfigs.filter((svc) => !svc.isRegionGroup).map((svc) => svc.name);
   const anchorIndex = serviceNames.indexOf('AdBlock');
   serviceNames.splice(
     anchorIndex < 0 ? serviceNames.length : anchorIndex,
@@ -1290,7 +1334,7 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     ...allProxiesNames,
   ]);
 
-  const services = [...serviceConfigs];
+  const services = serviceConfigs.filter((svc) => !svc.isRegionGroup);
   const anchorIndex = services.findIndex((svc) => svc.name === 'AdBlock');
   services.splice(anchorIndex < 0 ? services.length : anchorIndex, 0, ...buildCustomServices(reservedNames));
   const orderedServices = sortByGroupOrder(services).filter((svc) => svc.custom || ruleOptionsEnable[svc.name]);
@@ -1679,10 +1723,6 @@ const commonDnsList = [
   'dns.apple',
 ];
 
-// 公共 DNS 名单拆成「IP 集合 + 域名关键字」：IP 精确比对（IPv6 归一化后），域名只匹配 host 部分
-const commonDnsIps = new Set(commonDnsList.filter((dns) => isIpAddress(dns)).map((dns) => canonicalIp(dns)));
-const commonDnsKeywords = commonDnsList.filter((dns) => !isIpAddress(dns));
-
 // 业务直连 DNS 绑定至「直连」策略组，继承 UI 中选择的 IPv4/IPv6 偏好
 const chinaDNS = [
   'https://dns.alidns.com/dns-query#直连',
@@ -1841,7 +1881,7 @@ function createHostFinder(hostEntries) {
   };
 }
 
-function applyHostsToProxies(proxies, hosts, onRewrite) {
+function applyHostsToProxies(proxies, hosts) {
   if (!hosts || typeof hosts !== 'object') return proxies;
 
   const hostEntries = Object.entries(hosts)
@@ -1883,7 +1923,6 @@ function applyHostsToProxies(proxies, hosts, onRewrite) {
     const server = resolve(proxy.server);
     if (server === proxy.server) return proxy;
 
-    if (onRewrite) onRewrite(proxy.server, server);
     return { ...proxy, server };
   });
 }
@@ -1980,7 +2019,7 @@ function canonicalIp(ip) {
   const parts = groups.map((group) => parseInt(group, 16).toString(16));
   let bestStart = -1;
   let bestLength = 1;
-  for (let i = 0; i < 8; ) {
+  for (let i = 0; i < 8;) {
     if (parts[i] !== '0') {
       i++;
       continue;
@@ -1998,9 +2037,22 @@ function canonicalIp(ip) {
   return `${parts.slice(0, bestStart).join(':')}::${parts.slice(bestStart + bestLength).join(':')}`;
 }
 
+// 公共 DNS 名单拆成「IP 集合 + 域名关键字」：IP 精确比对（IPv6 归一化后），域名只匹配 host 部分
+const commonDnsIps = new Set(commonDnsList.filter((dns) => isIpAddress(dns)).map((dns) => canonicalIp(dns)));
+const commonDnsKeywords = commonDnsList.filter((dns) => !isIpAddress(dns));
+
+/**
+ * 统一 DNS 列表写法：数组原样、单值包成数组、空值忽略，并剔除空白项
+ */
+function toDnsList(raw) {
+  return (Array.isArray(raw) ? raw : raw === undefined || raw === null ? [] : [raw]).filter(
+    (dns) => String(dns ?? '').trim() !== '',
+  );
+}
+
 /**
  * 解析 DNS 地址的 host 与端口，兼容 scheme / userinfo / 方括号 IPv6 / 端口 / 路径 / 查询，
- * 并忽略 #策略组后缀；未写端口时统一按 53 处理（与托管脚本一致，不按协议区分）
+ * 并忽略 #策略组后缀；未写端口时统一按 53 处理
  */
 function parseDnsAddress(dns) {
   const value = String(dns ?? '')
@@ -2019,7 +2071,6 @@ function parseDnsAddress(dns) {
   const bracketed = rest.match(/^\[([^\]]*)\](?::(\d+))?$/);
   if (bracketed) return { host: canonicalIp(bracketed[1]), port: bracketed[2] || '53' };
 
-  // 单个冒号视为 host:port；多个冒号（未加方括号的 IPv6）整体作为 host
   if (rest.indexOf(':') === rest.lastIndexOf(':')) {
     const [host, port] = rest.split(':');
     return { host: canonicalIp(host), port: port || '53' };
@@ -2056,15 +2107,13 @@ function isLoopbackHost(host) {
 }
 
 /**
- * 判断 DNS 是否指向本地 listen 监听（与托管脚本一致）：
+ * 判断已解析的 DNS 目标是否指向本地 listen 监听：
  * 1. listen 必须写成 host:port，未写端口时一律不判定为本地监听；
  * 2. DNS 端口需与 listen 端口一致（DNS 未写端口时按 53）；
  * 3. host 与 listen 的 host 相同；或 DNS 为回环地址且 listen 为通配（0.0.0.0 / ::）或回环地址。
  */
-function isLocalListenDns(dns, listen) {
-  if (!listen || listen.port.length === 0 || dns == null) return false;
-
-  const target = parseDnsAddress(dns);
+function isLocalListenTarget(target, listen) {
+  if (!listen || listen.port.length === 0) return false;
   if (target.host.length === 0 || target.port !== listen.port) return false;
   if (target.host === listen.host) return true;
 
@@ -2076,12 +2125,19 @@ function isLocalListenDns(dns, listen) {
 }
 
 /**
+ * 判断单个 DNS 是否指向本地 listen 监听（解析后复用 isLocalListenTarget）
+ */
+function isLocalListenDns(dns, listen) {
+  if (dns == null) return false;
+
+  return isLocalListenTarget(parseDnsAddress(dns), listen);
+}
+
+/**
  * 判断 policy 条目的 DNS 是否为「有且仅有一条且指向本地监听」，用于改写判定
  */
 function isSingleLocalListenDns(dnsValue, listen) {
-  const dnsList = (Array.isArray(dnsValue) ? dnsValue : [dnsValue]).filter(
-    (value) => String(value ?? '').trim() !== '',
-  );
+  const dnsList = toDnsList(dnsValue);
 
   return dnsList.length === 1 && isLocalListenDns(dnsList[0], listen);
 }
@@ -2091,19 +2147,13 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   const originalDnsConfig = config.dns || {};
   const listen = parseListenValue(originalDnsConfig['listen']);
 
-  const normalizeDnsList = (raw) =>
-    (Array.isArray(raw) ? raw : raw === undefined || raw === null ? [] : [raw]).filter(
-      (dns) => String(dns ?? '').trim() !== '',
-    );
-
-  const proxyServerNameservers = normalizeDnsList(originalDnsConfig['proxy-server-nameserver']);
+  const proxyServerNameservers = toDnsList(originalDnsConfig['proxy-server-nameserver']);
 
   const policyEntries = Object.entries({
     ...originalDnsConfig['nameserver-policy'],
     ...originalDnsConfig['proxy-server-nameserver-policy'],
   });
 
-  // 改写前的节点域名，用于判断 policy 条目是否作用于节点
   const originalProxyDomains = new Set(
     filteredProxies
       .filter((proxy) => typeof proxy.server === 'string')
@@ -2112,15 +2162,13 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   );
   const isOriginalProxyDomain = createDomainMatcher(originalProxyDomains);
 
-  const shouldRewriteByListen =
-    proxyServerNameservers.length === 1 && isLocalListenDns(proxyServerNameservers[0], listen);
+  const shouldRewriteByPsn = proxyServerNameservers.length === 1 && isLocalListenDns(proxyServerNameservers[0], listen);
 
-  // 节点域名的 policy 条目只有 1 条 DNS 且指向本地监听时，同样说明节点域名依赖该监听
   const shouldRewriteByPolicy = policyEntries.some(
     ([domain, dns]) => isOriginalProxyDomain(domain) && isSingleLocalListenDns(dns, listen),
   );
 
-  const shouldRewriteByHosts = proxyServerNameservers.length === 0 || shouldRewriteByListen || shouldRewriteByPolicy;
+  const shouldRewriteByHosts = proxyServerNameservers.length === 0 || shouldRewriteByPsn || shouldRewriteByPolicy;
 
   const mappedProxies = shouldRewriteByHosts ? applyHostsToProxies(filteredProxies, config.hosts) : filteredProxies;
 
@@ -2133,7 +2181,6 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
 
   const matchProxyDomain = createDomainMatcher(proxyDomains);
 
-  // 公共 DNS 判定：IP 精确比对（IPv6 归一化后），域名按关键字匹配 host；指向本地监听的 DNS 同样剔除
   const isCommonDns = (dns) => {
     const value = String(dns ?? '')
       .trim()
@@ -2141,47 +2188,50 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
     if (value.length === 0) return false;
     if (value === 'system' || value === 'system://') return true;
 
-    if (isLocalListenDns(value, listen)) return true;
+    const target = parseDnsAddress(value);
+    if (isLocalListenTarget(target, listen)) return true;
 
-    const { host } = parseDnsAddress(value);
-    return host.length > 0 && (commonDnsIps.has(host) || commonDnsKeywords.some((keyword) => host.includes(keyword)));
+    return (
+      target.host.length > 0 &&
+      (commonDnsIps.has(target.host) || commonDnsKeywords.some((keyword) => target.host.includes(keyword)))
+    );
   };
 
   const privateDNS = [
     ...new Set(
-      [...normalizeDnsList(originalDnsConfig['nameserver']), ...proxyServerNameservers]
+      [...toDnsList(originalDnsConfig['nameserver']), ...proxyServerNameservers]
         .map(stripDnsSuffix)
         .filter((dns) => dns.length > 0 && !isCommonDns(dns)),
     ),
   ];
 
-  const matchedProxyPolicy = {};
+  const nodeDomainPolicies = {};
   for (const [domain, dns] of policyEntries) {
     if (!matchProxyDomain(domain) || dns == null) continue;
 
-    // 条目中只要含有指向本地监听的 DNS，整条丢弃（新配置已无对应监听）
-    const dnsList = (Array.isArray(dns) ? dns : [dns]).map(stripDnsSuffix).filter((item) => item.length > 0);
+    const dnsList = toDnsList(dns)
+      .map(stripDnsSuffix)
+      .filter((item) => item.length > 0);
     if (dnsList.length === 0 || dnsList.some((item) => isLocalListenDns(item, listen))) continue;
 
-    matchedProxyPolicy[domain] = Array.isArray(dns) ? dnsList : dnsList[0];
+    nodeDomainPolicies[domain] = Array.isArray(dns) ? dnsList : dnsList[0];
   }
 
-  // 仅对未被已有策略覆盖的节点域名补齐私有 DNS
   if (privateDNS.length > 0) {
-    const coveredPatterns = Object.keys(matchedProxyPolicy);
+    const coveredPatterns = Object.keys(nodeDomainPolicies);
     for (const domain of proxyDomains) {
       if (!coveredPatterns.some((pattern) => matchDomainPattern(pattern, domain))) {
-        matchedProxyPolicy[domain] = privateDNS;
+        nodeDomainPolicies[domain] = privateDNS;
       }
     }
   }
 
-  const matchedPolicyDomains = Object.keys(matchedProxyPolicy);
+  const matchedPolicyDomains = Object.keys(nodeDomainPolicies);
   const proxyServerPolicy =
     proxyDomains.size === matchedPolicyDomains.length &&
     matchedPolicyDomains.every((domain) => proxyDomains.has(domain.toLowerCase()))
-      ? simplifyDomainPolicy(matchedProxyPolicy)
-      : matchedProxyPolicy;
+      ? simplifyDomainPolicy(nodeDomainPolicies)
+      : nodeDomainPolicies;
 
   const originalFakeIpFilter = originalDnsConfig['fake-ip-filter'] || [];
   const proxyFakeIpFilter = originalFakeIpFilter.filter((pattern) => matchProxyDomain(pattern));

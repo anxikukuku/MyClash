@@ -468,9 +468,9 @@ const baseGroups = [
   },
 ];
 
+// 仅用于在Bettbox上显示图形化界面
 const regionServiceConfigs = allAvailableRegions.map((region) => ({
   name: region.name,
-  baseOption: selectBaseOption,
   icon: region.icon,
   isRegionGroup: true,
 }));
@@ -1981,7 +1981,7 @@ function simplifyDomainPolicy(policy) {
     const sameDns = domains.every(({ dnsKey }) => dnsKey === firstDnsKey);
 
     if (domains.length >= 2 && sameDns) {
-      result[`+.${suffix}`] = domains[0].dns;
+      result[`.${suffix}`] = domains[0].dns;
     } else {
       for (const { domain, dns } of domains) {
         result[domain] = dns;

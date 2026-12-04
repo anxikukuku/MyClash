@@ -238,16 +238,17 @@ const customRegionDefinitions =
 
 const allAvailableRegions = [...regionDefinitions, ...customRegionDefinitions];
 
-const enabledRegionNames =
-  typeof bettboxRegions !== 'undefined' && Array.isArray(bettboxRegions) ? new Set(bettboxRegions) : null;
-const isRegionGroupEnabled = (region) =>
-  enabledRegionNames
-    ? enabledRegionNames.has(region.name)
-    : Object.prototype.hasOwnProperty.call(ruleOptionsEnable, region.name)
-      ? ruleOptionsEnable[region.name] !== false
-      : region.default !== false;
+const isRegionGroupEnabled = (region) => {
+  if (Object.prototype.hasOwnProperty.call(ruleOptionsEnable, region.name)) {
+    return ruleOptionsEnable[region.name] !== false;
+  }
+  if (typeof bettboxRegions !== 'undefined' && Array.isArray(bettboxRegions)) {
+    return bettboxRegions.includes(region.name);
+  }
+  return region.default !== false;
+};
 
-const activeRegionDefinitions = allAvailableRegions.filter((region) => isRegionGroupEnabled(region));
+const getActiveRegionDefinitions = () => allAvailableRegions.filter((region) => isRegionGroupEnabled(region));
 
 // 高低倍率策略组定义（精确边界匹配，避免 x09 / Max0 误判）
 const lowRateRegionName = '低倍率节点';
@@ -268,7 +269,7 @@ const rateRegionDefinitions = [
   },
 ];
 
-const allRegionDefinitions = [...activeRegionDefinitions, ...rateRegionDefinitions];
+const getAllRegionDefinitions = () => [...getActiveRegionDefinitions(), ...rateRegionDefinitions];
 
 // Rule Providers 通用配置
 const ruleProviderCommonDomain = {
@@ -734,7 +735,7 @@ const builtInReservedNames = [
   '其他节点-自动回退',
   '其他节点-负载均衡',
   ...serviceConfigs.map((svc) => svc.name),
-  ...allRegionDefinitions.flatMap((region) => [
+  ...[...allAvailableRegions, ...rateRegionDefinitions].flatMap((region) => [
     region.name,
     `${region.name}-自动选择`,
     `${region.name}-自动回退`,
@@ -764,19 +765,20 @@ const euFlags = new Set([
 const allFlagRegex = /\p{RGI_Emoji_Flag_Sequence}/gv;
 
 const regionMatchCache = new Map();
-function getMatchedRegions(proxyName) {
+function getMatchedRegions(proxyName, activeRegions = getActiveRegionDefinitions()) {
   if (regionMatchCache.has(proxyName)) {
     return regionMatchCache.get(proxyName);
   }
 
+  const allRegions = [...activeRegions, ...rateRegionDefinitions];
   const matchableName = toMatchableName(proxyName);
   const flagsInName = matchableName.match(allFlagRegex) || [];
   const hasNonEuFlag = flagsInName.some((flag) => !euFlags.has(flag));
   const nonEuActiveMatched =
     hasNonEuFlag ||
-    activeRegionDefinitions.some((region) => region.name !== '欧洲' && region.regex.test(matchableName));
+    activeRegions.some((region) => region.name !== '欧洲' && region.regex.test(matchableName));
 
-  const regions = allRegionDefinitions.filter((region) => {
+  const regions = allRegions.filter((region) => {
     if (region.regex.test(matchableName)) return true;
     if (region.codeRegex && !nonEuActiveMatched) {
       return region.codeRegex.test(matchableName);
@@ -794,14 +796,17 @@ const userNodeNames =
     ? bettboxNodeNames.filter((name) => typeof name === 'string' && name)
     : [];
 
-Compatible_With_Bettbox.nodeRegions = Object.fromEntries(
-  userNodeNames.map((name) => [
-    name,
-    getMatchedRegions(name)
-      .filter((region) => activeRegionDefinitions.includes(region))
-      .map((region) => region.name),
-  ]),
-);
+{
+  const initialActiveRegions = getActiveRegionDefinitions();
+  Compatible_With_Bettbox.nodeRegions = Object.fromEntries(
+    userNodeNames.map((name) => [
+      name,
+      getMatchedRegions(name, initialActiveRegions)
+        .filter((region) => initialActiveRegions.includes(region))
+        .map((region) => region.name),
+    ]),
+  );
+}
 
 const flagRegex = /\p{RGI_Emoji_Flag_Sequence}/v;
 function normalizeProxyName(proxy) {
@@ -887,7 +892,7 @@ function filterAndNormalizeProxies(config) {
 
     if (!filterNonRegionProxiesEnabled) return true;
 
-    const isRegionProxy = getMatchedRegions(proxy.name).some((region) => activeRegionDefinitions.includes(region));
+    const isRegionProxy = getMatchedRegions(proxy.name).some((region) => getActiveRegionDefinitions().includes(region));
 
     return isRegionProxy || !excludeFilter.test(matchableName);
   });
@@ -977,7 +982,7 @@ const groupOrderKeys = (() => {
     0,
     ...customRoutes.map((route) => route?.name).filter((name) => typeof name === 'string'),
   );
-  const names = [...serviceNames, ...allRegionDefinitions.map((region) => region.name)];
+  const names = [...serviceNames, ...allAvailableRegions.map((region) => region.name), ...rateRegionDefinitions.map((region) => region.name)];
 
   const rank = new Map(groupOrder.map((name, index) => [name, index]));
   const keys = new Map();
@@ -1072,13 +1077,15 @@ function createRegionGroup(name, icon, proxies, userNodes) {
 }
 
 function buildRegionGroups(filteredProxies) {
+  const activeRegions = getActiveRegionDefinitions();
+  const currentAllRegions = [...activeRegions, ...rateRegionDefinitions];
   const generateRateGroupEnabled = ruleOptionsEnable.生成高低倍率组;
-  const regionGroups = Object.fromEntries(allRegionDefinitions.map(({ name }) => [name, []]));
+  const regionGroups = Object.fromEntries(currentAllRegions.map(({ name }) => [name, []]));
   const otherProxies = [];
 
   for (const proxy of filteredProxies) {
-    const matchedRegions = getMatchedRegions(proxy.name);
-    const isRegionProxy = matchedRegions.some((region) => activeRegionDefinitions.includes(region));
+    const matchedRegions = getMatchedRegions(proxy.name, activeRegions);
+    const isRegionProxy = matchedRegions.some((region) => activeRegions.includes(region));
 
     for (const region of matchedRegions) {
       regionGroups[region.name].push(proxy.name);
@@ -1090,7 +1097,7 @@ function buildRegionGroups(filteredProxies) {
   }
 
   const regionDefs = [
-    ...allRegionDefinitions.filter(
+    ...currentAllRegions.filter(
       (r) => regionGroups[r.name].length > 0 && (generateRateGroupEnabled || !rateRegionDefinitions.includes(r)),
     ),
     ...(otherProxies.length > 0
@@ -1105,8 +1112,8 @@ function buildRegionGroups(filteredProxies) {
           r.name,
           r.icon,
           regionGroups[r.name],
-          activeRegionDefinitions.includes(r)
-            ? userNodeNames.filter((name) => Compatible_With_Bettbox.nodeRegions[name].includes(r.name))
+          activeRegions.includes(r)
+            ? userNodeNames.filter((name) => Compatible_With_Bettbox.nodeRegions[name]?.includes(r.name))
             : undefined,
         ),
   );
@@ -1238,7 +1245,9 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
   const finalRuleProviders = { ...baseRuleProviders };
 
   const allProxiesNames = filteredProxies.map((p) => p.name);
-  const groupNamesOfSelect = generatedRegionGroups.filter((g) => g.type === 'select').map((g) => g.name);
+  const groupNamesOfSelect = hideManualSelectGroupEnabled
+    ? []
+    : generatedRegionGroups.filter((g) => g.type === 'select').map((g) => g.name);
   const baseGroupNames = baseGroups.filter((g) => ruleOptionsEnable[g.name]).map((g) => g.name);
 
   if (minimalModeEnabled) {
@@ -1320,7 +1329,11 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     };
   }
 
-  const standardDefaultProxies = [...groupNamesOfSelect, ...baseGroupNames];
+  const standardDefaultProxies = hideManualSelectGroupEnabled
+    ? baseGroupNames.length > 0
+      ? [...baseGroupNames]
+      : [...allProxiesNames]
+    : [...groupNamesOfSelect, ...baseGroupNames];
   functionalGroups.push({
     ...selectBaseOption,
     name: '默认代理',

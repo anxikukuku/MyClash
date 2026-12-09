@@ -80,6 +80,8 @@ const directRules = [
   'DOMAIN-SUFFIX,ctaiot.com,直连',
 ];
 
+const cnIpRules = ['RULE-SET,cn_ip,直连', 'RULE-SET,private_ip,DIRECT'];
+
 // 从 directRules 提取直连规则集（排除纯下载类规则集）
 const directDnsRuleProviders = directRules
   .filter((rule) => rule.startsWith('RULE-SET,'))
@@ -88,7 +90,7 @@ const directDnsRuleProviders = directRules
 
 // 定义全局排除节点的正则表达式，用于排除非地区节点
 const excludeFilter =
-  /群|返利|循环|官网|客服|网站|网址|获取|订阅|流量|到期|机场|下次|版本|官址|备用|过期|已用|联系|邮箱|工单|贩卖|通知|倒卖|防止|国内|地址|频道|电报|无法|说明|提示|访问|支持|教程|关注|更新|作者|加入|超时|收藏|优惠|福利|邀请|好友|失联|选择|剩余|公益|发布|DIZTNA|通路|登录|禁止|定时|渠道|牢记|永久|余额|阁下|本站|刷新|导航|建议|重置|以下|过滤|⚠️|@|t\.me\/\+|\bexpire\b|\bhttps?:\/\/|\.com|\btraffic\b/iu;
+  /群|返利|循环|官网|客服|网站|网址|获取|订阅|流量|到期|机场|下次|版本|官址|备用|过期|已用|联系|邮箱|工单|贩卖|通知|倒卖|防止|地址|频道|电报|无法|说明|提示|访问|支持|教程|关注|更新|作者|加入|超时|收藏|优惠|福利|邀请|好友|失联|选择|剩余|公益|发布|DIZTNA|通路|登录|禁止|定时|渠道|牢记|永久|余额|阁下|本站|刷新|导航|建议|重置|以下|过滤|⚠️|@|t\.me\/\+|\bexpire\b|\bhttps?:\/\/|\.com|\btraffic\b/iu;
 
 // 屏蔽代理QUIC流量
 const blockForeignQuic = [
@@ -269,9 +271,7 @@ const rateRegionDefinitions = [
   },
 ];
 
-const getAllRegionDefinitions = () => [...getActiveRegionDefinitions(), ...rateRegionDefinitions];
-
-// Rule Providers 通用配置
+// Rule Providers 通用配置与工厂函数
 const ruleProviderCommonDomain = {
   type: 'http',
   format: 'mrs',
@@ -285,115 +285,44 @@ const ruleProviderCommonIpcidr = {
   behavior: 'ipcidr',
 };
 
+const geosite = (file, path = file) => ({
+  ...ruleProviderCommonDomain,
+  url: `${ruleSetBaseUrl}geosite/${file}.mrs`,
+  path: `./ruleset/${path}.mrs`,
+  'path-in-bundle': `geo/geosite/${file}.mrs`,
+});
+
+const geoip = (file) => ({
+  ...ruleProviderCommonIpcidr,
+  url: `${ruleSetBaseUrl}geoip/${file}.mrs`,
+  path: `./ruleset/${file}_ip.mrs`,
+  'path-in-bundle': `geo/geoip/${file}.mrs`,
+});
+
 // 定义基础 Rule Providers
 const baseRuleProviders = {
   // --- 直连规则集 ---
-  private: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/private.mrs`,
-    path: './ruleset/private.mrs',
-    'path-in-bundle': 'geo/geosite/private.mrs',
-  },
-  private_ip: {
-    ...ruleProviderCommonIpcidr,
-    url: `${ruleSetBaseUrl}geoip/private.mrs`,
-    path: './ruleset/private_ip.mrs',
-    'path-in-bundle': 'geo/geoip/private.mrs',
-  },
-  games_cn: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/category-games@cn.mrs`,
-    path: './ruleset/category-games@cn.mrs',
-    'path-in-bundle': 'geo/geosite/category-games@cn.mrs',
-  },
-  games_download_cn: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/category-game-platforms-download@cn.mrs`,
-    path: './ruleset/category-game-platforms-download@cn.mrs',
-    'path-in-bundle': 'geo/geosite/category-game-platforms-download@cn.mrs',
-  },
-  nvidia_cn: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/nvidia@cn.mrs`,
-    path: './ruleset/nvidia@cn.mrs',
-    'path-in-bundle': 'geo/geosite/nvidia@cn.mrs',
-  },
-  apple_cn: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/apple@cn.mrs`,
-    path: './ruleset/apple@cn.mrs',
-    'path-in-bundle': 'geo/geosite/apple@cn.mrs',
-  },
-  adobe_cn: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/adobe@cn.mrs`,
-    path: './ruleset/adobe@cn.mrs',
-    'path-in-bundle': 'geo/geosite/adobe@cn.mrs',
-  },
-  microsoft_cn: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/microsoft@cn.mrs`,
-    path: './ruleset/microsoft@cn.mrs',
-    'path-in-bundle': 'geo/geosite/microsoft@cn.mrs',
-  },
-  synology: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/synology.mrs`,
-    path: './ruleset/synology.mrs',
-    'path-in-bundle': 'geo/geosite/synology.mrs',
-  },
-  'geolocation-cn': {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/geolocation-cn.mrs`,
-    path: './ruleset/geolocation-cn.mrs',
-    'path-in-bundle': 'geo/geosite/geolocation-cn.mrs',
-  },
-  'category-ai-cn': {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/category-ai-cn.mrs`,
-    path: './ruleset/category-ai-cn.mrs',
-    'path-in-bundle': 'geo/geosite/category-ai-cn.mrs',
-  },
-  cn_ip: {
-    ...ruleProviderCommonIpcidr,
-    url: `${ruleSetBaseUrl}geoip/cn.mrs`,
-    path: './ruleset/cn_ip.mrs',
-    'path-in-bundle': 'geo/geoip/cn.mrs',
-  },
+  private: geosite('private'),
+  private_ip: geoip('private'),
+  games_cn: geosite('category-games@cn'),
+  games_download_cn: geosite('category-game-platforms-download@cn'),
+  nvidia_cn: geosite('nvidia@cn'),
+  apple_cn: geosite('apple@cn'),
+  adobe_cn: geosite('adobe@cn'),
+  microsoft_cn: geosite('microsoft@cn'),
+  synology: geosite('synology'),
+  'geolocation-cn': geosite('geolocation-cn'),
+  'category-ai-cn': geosite('category-ai-cn'),
+  cn_ip: geoip('cn'),
 
   // --- 代理规则集 ---
-  'geolocation-!cn': {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/geolocation-!cn.mrs`,
-    path: './ruleset/geolocation-!cn.mrs',
-    'path-in-bundle': 'geo/geosite/geolocation-!cn.mrs',
-  },
+  'geolocation-!cn': geosite('geolocation-!cn'),
 
   // --- 其他规则集 ---
-  fakeip_filter: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/fakeip-filter.mrs`,
-    path: './ruleset/fakeip-filter.mrs',
-    'path-in-bundle': 'geo/geosite/fakeip-filter.mrs',
-  },
-  connectcheck: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/connectivity-check.mrs`,
-    path: './ruleset/connectivity-check.mrs',
-    'path-in-bundle': 'geo/geosite/connectivity-check.mrs',
-  },
-  cn: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/cn.mrs`,
-    path: './ruleset/cn.mrs',
-    'path-in-bundle': 'geo/geosite/cn.mrs',
-  },
-  douyin: {
-    ...ruleProviderCommonDomain,
-    url: `${ruleSetBaseUrl}geosite/douyin.mrs`,
-    path: './ruleset/douyin.mrs',
-    'path-in-bundle': 'geo/geosite/douyin.mrs',
-  },
+  fakeip_filter: geosite('fakeip-filter'),
+  connectcheck: geosite('connectivity-check'),
+  cn: geosite('cn'),
+  douyin: geosite('douyin'),
 };
 
 // 策略组公共配置
@@ -476,235 +405,53 @@ const regionServiceConfigs = allAvailableRegions.map((region) => ({
   isRegionGroup: true,
 }));
 
+// 分流策略组工厂函数
+const createService = (name, set, { file = set, ip, icon = name, extraRules = [], ...options } = {}) => ({
+  name,
+  baseOption: selectBaseOption,
+  ...options,
+  providers: {
+    [set]: geosite(file, set),
+    ...(ip && { [`${ip}_ip`]: geoip(ip) }),
+  },
+  icon: `${iconBaseUrl}${icon}.svg`,
+  rules: [`RULE-SET,${set},${name}`, ...extraRules],
+  ...(ip && { ipRules: [`RULE-SET,${ip}_ip,${name}`] }),
+});
+
 // 定义分流策略组配置
 const serviceConfigs = [
   ...baseGroups,
-  {
-    name: 'FCM',
-    baseOption: selectBaseOption,
+  createService('FCM', 'googlefcm', {
+    icon: 'Fcm',
     onlyDefaultAndDirect: true,
     direct: true,
     defaultSelected: '直连',
-    providers: {
-      googlefcm: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/googlefcm.mrs`,
-        path: './ruleset/googlefcm.mrs',
-        'path-in-bundle': 'geo/geosite/googlefcm.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}Fcm.svg`,
-    rules: ['RULE-SET,googlefcm,FCM'],
-  },
-  {
-    name: 'YouTube',
-    baseOption: selectBaseOption,
-    providers: {
-      youtube: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/youtube.mrs`,
-        path: './ruleset/youtube.mrs',
-        'path-in-bundle': 'geo/geosite/youtube.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}YouTube.svg`,
-    rules: ['RULE-SET,youtube,YouTube'],
-  },
-  {
-    name: 'AI',
-    baseOption: selectBaseOption,
+  }),
+  createService('YouTube', 'youtube'),
+  createService('AI', 'ai', {
+    file: 'category-ai-!cn',
+    ip: 'openai',
+    icon: 'OpenAI',
     defaultSelected: ['美国', '台湾', '新加坡', '日本', '欧洲'],
-    providers: {
-      ai: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/category-ai-!cn.mrs`,
-        path: './ruleset/ai.mrs',
-        'path-in-bundle': 'geo/geosite/category-ai-!cn.mrs',
-      },
-      openai_ip: {
-        ...ruleProviderCommonIpcidr,
-        url: `${ruleSetBaseUrl}geoip/openai.mrs`,
-        path: './ruleset/openai_ip.mrs',
-        'path-in-bundle': 'geo/geoip/openai.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}OpenAI.svg`,
-    rules: [
-      'RULE-SET,ai,AI',
+    extraRules: [
       'DOMAIN,cdn.usefathom.com,AI',
       'DOMAIN-SUFFIX,intercom.io,AI',
       'DOMAIN-SUFFIX,intercomcdn.com,AI',
     ],
-    ipRules: ['RULE-SET,openai_ip,AI'],
-  },
-  {
-    name: 'Google',
-    baseOption: selectBaseOption,
+  }),
+  createService('Google', 'google', {
+    ip: 'google',
     defaultSelected: ['美国', '台湾', '新加坡', '日本', '欧洲'],
-    providers: {
-      google: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/google.mrs`,
-        path: './ruleset/google.mrs',
-        'path-in-bundle': 'geo/geosite/google.mrs',
-      },
-      google_ip: {
-        ...ruleProviderCommonIpcidr,
-        url: `${ruleSetBaseUrl}geoip/google.mrs`,
-        path: './ruleset/google_ip.mrs',
-        'path-in-bundle': 'geo/geoip/google.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}Google.svg`,
-    rules: ['RULE-SET,google,Google'],
-    ipRules: ['RULE-SET,google_ip,Google'],
-  },
-  {
-    name: 'Telegram',
-    baseOption: selectBaseOption,
-    providers: {
-      telegram: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/telegram.mrs`,
-        path: './ruleset/telegram.mrs',
-        'path-in-bundle': 'geo/geosite/telegram.mrs',
-      },
-      telegram_ip: {
-        ...ruleProviderCommonIpcidr,
-        url: `${ruleSetBaseUrl}geoip/telegram.mrs`,
-        path: './ruleset/telegram_ip.mrs',
-        'path-in-bundle': 'geo/geoip/telegram.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}Telegram.svg`,
-    rules: ['RULE-SET,telegram,Telegram'],
-    ipRules: ['RULE-SET,telegram_ip,Telegram'],
-  },
-  {
-    name: 'Twitter',
-    baseOption: selectBaseOption,
-    providers: {
-      twitter: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/twitter.mrs`,
-        path: './ruleset/twitter.mrs',
-        'path-in-bundle': 'geo/geosite/twitter.mrs',
-      },
-      twitter_ip: {
-        ...ruleProviderCommonIpcidr,
-        url: `${ruleSetBaseUrl}geoip/twitter.mrs`,
-        path: './ruleset/twitter_ip.mrs',
-        'path-in-bundle': 'geo/geoip/twitter.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}Twitter.svg`,
-    rules: ['RULE-SET,twitter,Twitter'],
-    ipRules: ['RULE-SET,twitter_ip,Twitter'],
-  },
-  {
-    name: 'Reddit',
-    baseOption: selectBaseOption,
-    providers: {
-      reddit: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/reddit.mrs`,
-        path: './ruleset/reddit.mrs',
-        'path-in-bundle': 'geo/geosite/reddit.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}Reddit.svg`,
-    rules: ['RULE-SET,reddit,Reddit'],
-  },
-  {
-    name: 'TikTok',
-    baseOption: selectBaseOption,
-    defaultSelected: '日本',
-    providers: {
-      tiktok: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/tiktok.mrs`,
-        path: './ruleset/tiktok.mrs',
-        'path-in-bundle': 'geo/geosite/tiktok.mrs',
-      },
-      tiktok_ip: {
-        ...ruleProviderCommonIpcidr,
-        url: `${ruleSetBaseUrl}geoip/tiktok.mrs`,
-        path: './ruleset/tiktok_ip.mrs',
-        'path-in-bundle': 'geo/geoip/tiktok.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}TikTok.svg`,
-    rules: ['RULE-SET,tiktok,TikTok'],
-    ipRules: ['RULE-SET,tiktok_ip,TikTok'],
-  },
-  {
-    name: 'Meta',
-    baseOption: selectBaseOption,
-    providers: {
-      meta: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/meta.mrs`,
-        path: './ruleset/meta.mrs',
-        'path-in-bundle': 'geo/geosite/meta.mrs',
-      },
-      facebook_ip: {
-        ...ruleProviderCommonIpcidr,
-        url: `${ruleSetBaseUrl}geoip/facebook.mrs`,
-        path: './ruleset/facebook_ip.mrs',
-        'path-in-bundle': 'geo/geoip/facebook.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}Meta.svg`,
-    rules: ['RULE-SET,meta,Meta'],
-    ipRules: ['RULE-SET,facebook_ip,Meta'],
-  },
-  {
-    name: 'Emby',
-    baseOption: selectBaseOption,
-    direct: true,
-    providers: {
-      emby: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/category-emby.mrs`,
-        path: './ruleset/emby.mrs',
-        'path-in-bundle': 'geo/geosite/category-emby.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}Emby.svg`,
-    rules: ['RULE-SET,emby,Emby'],
-  },
-  {
-    name: 'EHentai',
-    baseOption: selectBaseOption,
-    direct: true,
-    defaultSelected: '美国',
-    providers: {
-      ehentai: {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/ehentai.mrs`,
-        path: './ruleset/ehentai.mrs',
-        'path-in-bundle': 'geo/geosite/ehentai.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}EHentai.svg`,
-    rules: ['RULE-SET,ehentai,EHentai'],
-  },
-  {
-    name: 'AdBlock',
-    baseOption: selectBaseOption,
-    reject: true,
-    priority: true,
-    providers: {
-      'category-ads': {
-        ...ruleProviderCommonDomain,
-        url: `${ruleSetBaseUrl}geosite/category-ads.mrs`,
-        path: './ruleset/category-ads.mrs',
-        'path-in-bundle': 'geo/geosite/category-ads.mrs',
-      },
-    },
-    icon: `${iconBaseUrl}AdBlock.svg`,
-    rules: ['RULE-SET,category-ads,AdBlock'],
-  },
+  }),
+  createService('Telegram', 'telegram', { ip: 'telegram' }),
+  createService('Twitter', 'twitter', { ip: 'twitter' }),
+  createService('Reddit', 'reddit'),
+  createService('TikTok', 'tiktok', { ip: 'tiktok', defaultSelected: '日本' }),
+  createService('Meta', 'meta', { ip: 'facebook' }),
+  createService('Emby', 'emby', { file: 'category-emby', direct: true }),
+  createService('EHentai', 'ehentai', { direct: true, defaultSelected: '美国' }),
+  createService('AdBlock', 'category-ads', { reject: true, priority: true }),
   ...regionServiceConfigs,
 ];
 
@@ -982,7 +729,11 @@ const groupOrderKeys = (() => {
     0,
     ...customRoutes.map((route) => route?.name).filter((name) => typeof name === 'string'),
   );
-  const names = [...serviceNames, ...allAvailableRegions.map((region) => region.name), ...rateRegionDefinitions.map((region) => region.name)];
+  const names = [
+    ...serviceNames,
+    ...allAvailableRegions.map((region) => region.name),
+    ...rateRegionDefinitions.map((region) => region.name),
+  ];
 
   const rank = new Map(groupOrder.map((name, index) => [name, index]));
   const keys = new Map();
@@ -1096,9 +847,14 @@ function buildRegionGroups(filteredProxies) {
     }
   }
 
+  const userRegionNodes = (name) =>
+    userNodeNames.filter((node) => Compatible_With_Bettbox.nodeRegions[node]?.includes(name));
+
   const regionDefs = [
     ...currentAllRegions.filter(
-      (r) => regionGroups[r.name].length > 0 && (generateRateGroupEnabled || !rateRegionDefinitions.includes(r)),
+      (r) =>
+        (regionGroups[r.name].length > 0 || (activeRegions.includes(r) && userRegionNodes(r.name).length > 0)) &&
+        (generateRateGroupEnabled || !rateRegionDefinitions.includes(r)),
     ),
     ...(otherProxies.length > 0
       ? [{ name: '其他节点', icon: `${iconBaseUrl}WorldMap.svg`, other: true }]
@@ -1112,14 +868,14 @@ function buildRegionGroups(filteredProxies) {
           r.name,
           r.icon,
           regionGroups[r.name],
-          activeRegions.includes(r)
-            ? userNodeNames.filter((name) => Compatible_With_Bettbox.nodeRegions[name]?.includes(r.name))
-            : undefined,
+          activeRegions.includes(r) ? userRegionNodes(r.name) : undefined,
         ),
   );
 }
 
 // --- 构建自定义分流策略组 ---
+
+const groupDNS = (servers, group) => servers.map((server) => server.replace(/#.*$/, `#${group}`));
 
 function buildCustomServices(reservedNames) {
   const knownProviders = { ...baseRuleProviders };
@@ -1133,13 +889,15 @@ function buildCustomServices(reservedNames) {
     const providers = {};
     const rules = [];
     const ipRules = [];
+    const customDnsPolicies = [];
     for (const set of route.sets) {
       if (!set || typeof set.tag !== 'string') continue;
 
       const ipcidr = set.type === 'geoip';
       const kind = ipcidr ? 'geoip' : 'geosite';
-      const bundled = typeof set.url !== 'string';
-      const url = bundled ? `${ruleSetBaseUrl}${kind}/${set.tag}.mrs` : set.url;
+      const local = typeof set.path === 'string';
+      const bundled = !local && typeof set.url !== 'string';
+      const url = local ? set.path : bundled ? `${ruleSetBaseUrl}${kind}/${set.tag}.mrs` : set.url;
       const format = !bundled && ['yaml', 'text'].includes(set.format) ? set.format : 'mrs';
       const ext = format === 'text' ? 'list' : format;
       let providerName = providerByUrl.get(url);
@@ -1148,15 +906,18 @@ function buildCustomServices(reservedNames) {
         while (knownProviders[providerName]) providerName = `${providerName}_`;
         knownProviders[providerName] = {
           ...(ipcidr ? ruleProviderCommonIpcidr : ruleProviderCommonDomain),
-          url,
+          ...(local ? { type: 'file' } : { url }),
           format,
-          path: `./ruleset/${kind}/${set.tag}.${ext}`,
+          path: local ? set.path : `./ruleset/${kind}/${set.tag}.${ext}`,
           ...(bundled && { 'path-in-bundle': `geo/${kind}/${set.tag}.mrs` }),
         };
         providerByUrl.set(url, providerName);
       }
       providers[providerName] = knownProviders[providerName];
       (ipcidr ? ipRules : rules).push(`RULE-SET,${providerName},${route.name}`);
+      if (set.cn === true && !/[&=]/.test(route.name)) {
+        customDnsPolicies.push([providerName, route.name, groupDNS(chinaDNS, route.name)]);
+      }
     }
     if (!rules.length && !ipRules.length) continue;
 
@@ -1173,6 +934,7 @@ function buildCustomServices(reservedNames) {
       providers,
       rules,
       ipRules,
+      customDnsPolicies,
     });
   }
 
@@ -1238,8 +1000,6 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
   const hideManualSelectGroupEnabled = ruleOptionsEnable.隐藏地区手动选择组;
 
   const functionalGroups = [];
-  const functionalRules = [];
-  const functionalIpRules = [];
   const priorityRules = [];
   const dnsPolicyGroups = [];
   const finalRuleProviders = { ...baseRuleProviders };
@@ -1320,8 +1080,8 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     return {
       globalGroup,
       orderedSubGroups: activeFunctionalGroups,
-      functionalRules: [],
-      functionalIpRules: [],
+      functionalRules: directRules,
+      functionalIpRules: cnIpRules,
       priorityRules,
       dnsPolicyGroups: [],
       finalRuleProviders,
@@ -1352,19 +1112,26 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
   services.splice(anchorIndex < 0 ? services.length : anchorIndex, 0, ...buildCustomServices(reservedNames));
   const orderedServices = sortByGroupOrder(services).filter((svc) => svc.custom || ruleOptionsEnable[svc.name]);
 
-  const ruleServices = [
-    ...sortRuleServices(orderedServices.filter((svc) => svc.priority)),
-    ...sortRuleServices(orderedServices.filter((svc) => !svc.priority)),
-  ];
+  const priorityServices = sortRuleServices(orderedServices.filter((svc) => svc.priority || svc.reject));
+  const domainServices = sortRuleServices([
+    ...directRules.map((rule) => ({ name: rule, direct: true, rules: [rule] })),
+    ...orderedServices.filter((svc) => !svc.priority && !svc.reject),
+  ]);
+  const ipServices = sortRuleServices([
+    { name: cnIpRules[0], ipRules: cnIpRules },
+    ...priorityServices,
+    ...domainServices,
+  ]);
 
-  for (const svc of ruleServices) {
-    (svc.priority ? priorityRules : functionalRules).push(...(svc.rules || []));
-    functionalIpRules.push(...(svc.ipRules || []));
+  priorityRules.push(...priorityServices.flatMap((svc) => svc.rules || []));
+  const functionalRules = domainServices.flatMap((svc) => svc.rules || []);
+  const functionalIpRules = ipServices.flatMap((svc) => svc.ipRules || []);
+
+  for (const svc of [...priorityServices, ...domainServices]) {
     Object.assign(finalRuleProviders, svc.providers || {});
   }
 
   for (const svc of orderedServices) {
-
     const groupProxies = svc.includeAll
       ? [...allProxiesNames]
       : svc.reject
@@ -1387,9 +1154,12 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     const selected = defaultCandidates.find((name) => groupProxies.includes(name));
 
     if (!svc.reject) {
+      const customCnMap = new Map((svc.customDnsPolicies || []).map(([p, , servers]) => [p, servers]));
       for (const rule of svc.rules || []) {
         if (rule.startsWith('RULE-SET,')) {
-          dnsPolicyGroups.push([rule.split(',')[1], svc.name, selected === '直连']);
+          const provider = rule.split(',')[1];
+          const customServers = customCnMap.get(provider);
+          dnsPolicyGroups.push([provider, svc.name, selected === '直连', customServers]);
         }
       }
     }
@@ -2006,12 +1776,6 @@ function simplifyDomainPolicy(policy) {
 }
 
 /**
- * 构建 DNS 与 hosts：保留私有 DNS、节点域名 policy/fake-ip-filter 与命中节点域名的订阅 hosts，并按 hosts 改写节点 server
- * hosts改写条件（仅在检测到本地 listen DNS 劫持时触发，其余交由内核 use-hosts 处理以保护原始域名 SNI）：
- * 1. proxy-server-nameserver 有且仅有一个 DNS 并且该 DNS 包含非空的 listen 值
- * 2. proxy-server-nameserver 有且仅有一个 DNS 并且该 DNS 包含 127.0.0.1 并且 listen 包含 0.0.0.0
- */
-/**
  * IPv6 地址归一化：展开压缩写法、统一小写，便于等价比较（如 2A09:: 与 2a09:0:0:0:0:0:0:0）；
  * 非 IPv6 或非法写法原样返回
  */
@@ -2249,24 +2013,22 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   const originalFakeIpFilter = originalDnsConfig['fake-ip-filter'] || [];
   const proxyFakeIpFilter = originalFakeIpFilter.filter((pattern) => matchProxyDomain(pattern));
 
-  // 动态构建策略组联动 DNS Policy
+  // 动态构建策略组联动 DNS Policy（支持自定义路由 cn: true 绑定对应策略组出口的国内 DNS）
   const nameserverPolicy = {
     '*': 'system',
     'rule-set:private': 'system',
     'rule-set:douyin': douyinDNS,
   };
-  for (const [provider, group, direct] of dnsPolicyGroups) {
-    nameserverPolicy[`rule-set:${provider}`] ??= direct ? chinaDNS : policyDNS(group);
+  for (const [provider, group, direct, customServers] of dnsPolicyGroups) {
+    nameserverPolicy[`rule-set:${provider}`] ??= customServers ?? (direct ? chinaDNS : policyDNS(group));
   }
   delete nameserverPolicy['rule-set:cn'];
   delete nameserverPolicy['rule-set:geolocation-!cn'];
 
-  nameserverPolicy[`rule-set:${directDnsRuleProviders.join(',')}`] = chinaDNS;
+  nameserverPolicy[`rule-set:${['cn', ...directDnsRuleProviders].join(',')}`] = chinaDNS;
 
   if (ruleOptionsEnable.优先国内DNS加速) {
     nameserverPolicy['rule-set:geolocation-!cn'] = foreignDNS;
-  } else {
-    nameserverPolicy['rule-set:cn'] = chinaDNS;
   }
 
   const dns = {
@@ -2359,14 +2121,9 @@ function main(config) {
   newConfig['rules'] = [
     ...prefixRules,
     ...priorityRules,
-    ...directRules,
-    ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuic : []),
-
     ...functionalRules,
+    ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuic : []),
     'RULE-SET,geolocation-!cn,默认代理',
-    'RULE-SET,cn_ip,直连',
-    'RULE-SET,private_ip,DIRECT',
-
     ...functionalIpRules,
 
     // 兜底规则
@@ -2454,6 +2211,7 @@ function main(config) {
     'strict-route': true,
     'auto-redirect': true,
     'auto-detect-interface': true,
+    'congestion-controller': 'bbr3',
     'dns-hijack': ['any:53', 'tcp://any:53'],
   };
 

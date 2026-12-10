@@ -195,7 +195,7 @@ const regionDefinitions = [
   {
     name: '韩国',
     flag: '🇰🇷',
-    regex: /🇰🇷|韩国|南韩|首尔|釜山|(?<![A-Za-z])(?:KR|KOR)(?![A-Za-z])|korea|seoul/i,
+    regex: /🇰🇷|(?<!北)(?:韩国|南韩)|首尔|汉城|仁川|春川|釜山|大邱|大田|光州|济州|(?<![A-Za-z])(?:KR|KOR|ICN|(?<!north\s*)korean?|seoul|incheon|chuncheon|busan|pusan|jeju)(?![A-Za-z])/i,
     icon: `${iconBaseUrl}Korea.svg`,
     default: false,
   },
@@ -875,7 +875,7 @@ function buildRegionGroups(filteredProxies) {
 
 // --- 构建自定义分流策略组 ---
 
-const groupDNS = (servers, group) => servers.map((server) => server.replace(/#.*$/, `#${group}`));
+const groupDNS = (servers, group) => servers.map((server) => server.replace(/#.*$/, `#${encodeURIComponent(group)}`));
 
 function buildCustomServices(reservedNames) {
   const knownProviders = { ...baseRuleProviders };
@@ -2017,11 +2017,12 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   const nameserverPolicy = {
     '*': 'system',
     'rule-set:private': 'system',
-    'rule-set:douyin': douyinDNS,
+    'rule-set:douyin': undefined,
   };
   for (const [provider, group, direct, customServers] of dnsPolicyGroups) {
     nameserverPolicy[`rule-set:${provider}`] ??= customServers ?? (direct ? chinaDNS : policyDNS(group));
   }
+  nameserverPolicy['rule-set:douyin'] ??= douyinDNS;
   delete nameserverPolicy['rule-set:cn'];
   delete nameserverPolicy['rule-set:geolocation-!cn'];
 
@@ -2163,7 +2164,7 @@ function main(config) {
     enable: true,
     'force-dns-mapping': true,
     'parse-pure-ip': true,
-    'override-destination': true,
+    'override-destination': false,
     sniff: {
       HTTP: {
         ports: ['80', '8080-8880'],

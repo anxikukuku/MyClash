@@ -50,6 +50,7 @@ const ruleOptionsEnable = {
   隐藏地区手动选择组: false, // 是否隐藏地区手动选择策略组
   分流组添加所有节点: false, // 是否为分流策略组添加所有节点
   生成高低倍率组: false, // 是否单独生成低倍率与高倍率节点策略组
+  生成家宽节点组: true, // 是否生成家宽（住宅/原生 IP）节点策略组
   过滤低倍率节点: false, // 是否过滤低倍率节点
   过滤高倍率节点: false, // 是否过滤高倍率节点
   过滤非地区节点: true, // 是否过滤非地区节点
@@ -77,6 +78,8 @@ const directRules = [
   'RULE-SET,adobe_cn,直连',
   'RULE-SET,microsoft_cn,直连',
   'RULE-SET,synology,直连',
+  'DOMAIN,fsend.cn,直连',
+  'DOMAIN,international-gfe.download.nvidia.com,直连',
   'DOMAIN-SUFFIX,ctaiot.com,直连',
 ];
 
@@ -270,6 +273,19 @@ const rateRegionDefinitions = [
     icon: `${iconBaseUrl}Airport.svg`,
   },
 ];
+
+// 定义家宽（住宅/原生 IP）节点策略组
+const homeRegionName = '家宽节点';
+
+const homeRegionDefinitions = [
+  {
+    name: homeRegionName,
+    regex: /家宽|住宅|原生\s*IP|家庭宽带|\bISP\b|\bRES\b|residential/i,
+    icon: `${iconBaseUrl}Home.svg`,
+  },
+];
+
+const extraNodeGroupDefinitions = [...rateRegionDefinitions, ...homeRegionDefinitions];
 
 // Rule Providers 通用配置与工厂函数
 const ruleProviderCommonDomain = {
@@ -482,7 +498,7 @@ const builtInReservedNames = [
   '其他节点-自动回退',
   '其他节点-负载均衡',
   ...serviceConfigs.map((svc) => svc.name),
-  ...[...allAvailableRegions, ...rateRegionDefinitions].flatMap((region) => [
+  ...[...allAvailableRegions, ...extraNodeGroupDefinitions].flatMap((region) => [
     region.name,
     `${region.name}-自动选择`,
     `${region.name}-自动回退`,
@@ -517,7 +533,7 @@ function getMatchedRegions(proxyName, activeRegions = getActiveRegionDefinitions
     return regionMatchCache.get(proxyName);
   }
 
-  const allRegions = [...activeRegions, ...rateRegionDefinitions];
+  const allRegions = [...activeRegions, ...extraNodeGroupDefinitions];
   const matchableName = toMatchableName(proxyName);
   const flagsInName = matchableName.match(allFlagRegex) || [];
   const hasNonEuFlag = flagsInName.some((flag) => !euFlags.has(flag));
@@ -732,7 +748,7 @@ const groupOrderKeys = (() => {
   const names = [
     ...serviceNames,
     ...allAvailableRegions.map((region) => region.name),
-    ...rateRegionDefinitions.map((region) => region.name),
+    ...extraNodeGroupDefinitions.map((region) => region.name),
   ];
 
   const rank = new Map(groupOrder.map((name, index) => [name, index]));
@@ -829,8 +845,9 @@ function createRegionGroup(name, icon, proxies, userNodes) {
 
 function buildRegionGroups(filteredProxies) {
   const activeRegions = getActiveRegionDefinitions();
-  const currentAllRegions = [...activeRegions, ...rateRegionDefinitions];
+  const currentAllRegions = [...activeRegions, ...extraNodeGroupDefinitions];
   const generateRateGroupEnabled = ruleOptionsEnable.生成高低倍率组;
+  const generateHomeGroupEnabled = ruleOptionsEnable.生成家宽节点组;
   const regionGroups = Object.fromEntries(currentAllRegions.map(({ name }) => [name, []]));
   const otherProxies = [];
 
@@ -850,11 +867,17 @@ function buildRegionGroups(filteredProxies) {
   const userRegionNodes = (name) =>
     userNodeNames.filter((node) => Compatible_With_Bettbox.nodeRegions[node]?.includes(name));
 
+  const isExtraGroupEnabled = (region) => {
+    if (rateRegionDefinitions.includes(region)) return generateRateGroupEnabled;
+    if (homeRegionDefinitions.includes(region)) return generateHomeGroupEnabled;
+    return true;
+  };
+
   const regionDefs = [
     ...currentAllRegions.filter(
       (r) =>
         (regionGroups[r.name].length > 0 || (activeRegions.includes(r) && userRegionNodes(r.name).length > 0)) &&
-        (generateRateGroupEnabled || !rateRegionDefinitions.includes(r)),
+        isExtraGroupEnabled(r),
     ),
     ...(otherProxies.length > 0
       ? [{ name: '其他节点', icon: `${iconBaseUrl}WorldMap.svg`, other: true }]
@@ -994,6 +1017,16 @@ function sortRuleServices(services) {
   return result;
 }
 
+const createDirectGroup = (hidden) => ({
+  ...selectBaseOption,
+  name: '直连',
+  url: directTestUrl,
+  'default-selected': '🇨🇳 直连 | IPv4优先',
+  proxies: [...directProxies.map((p) => p.name)],
+  icon: `${iconBaseUrl}China.svg`,
+  hidden,
+});
+
 function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
   const minimalModeEnabled = ruleOptionsEnable.极简国内外分流模式;
   const addAllNodesToServiceGroupsEnabled = ruleOptionsEnable.分流组添加所有节点;
@@ -1053,14 +1086,7 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
       hidden: true,
     };
 
-    const directGroup = {
-      ...selectBaseOption,
-      name: '直连',
-      url: directTestUrl,
-      proxies: [...directProxies.map((p) => p.name)],
-      icon: `${iconBaseUrl}China.svg`,
-      hidden: true,
-    };
+    const directGroup = createDirectGroup(true);
 
     const activeFunctionalGroups = [
       defaultGroup,
@@ -1173,14 +1199,7 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     });
   }
 
-  const directGroup = {
-    ...selectBaseOption,
-    name: '直连',
-    url: directTestUrl,
-    proxies: [...directProxies.map((p) => p.name)],
-    icon: `${iconBaseUrl}China.svg`,
-    hidden: hideManualSelectGroupEnabled,
-  };
+  const directGroup = createDirectGroup(hideManualSelectGroupEnabled);
 
   const [defaultGroup, ...serviceGroups] = functionalGroups;
   const orderedSubGroups = [
@@ -1208,296 +1227,343 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
 }
 
 // --- dns和hosts相关处理 ---
-// 常见的公共 DNS，用于过滤订阅中的公共 DNS
-const commonDnsList = [
+// 公共 DNS 的 IP 列表（IPv4 / IPv6）；IPv6 经 canonicalIp 归一化后精确匹配
+const commonDnsIps = new Set(
+  [
+    // ==================== 国内 ====================
+
+    // 阿里 AliDNS（阿里云）
+    '223.5.5.5',
+    '223.6.6.6',
+    '2400:3200::1',
+    '2400:3200:baba::1',
+
+    // 腾讯 DNSPod（腾讯云）
+    '119.29.29.29',
+    '119.28.28.28',
+    '182.254.116.116',
+    '182.254.118.118',
+    '1.12.12.12',
+    '120.53.53.53',
+    '2402:4e00::',
+    '2402:4e00:1::',
+
+    // 114DNS（南京信风）
+    '114.114.114.114',
+    '114.114.115.115',
+    '114.114.114.119',
+    '114.114.115.119',
+    '114.114.114.110',
+    '114.114.115.110',
+
+    // 百度 BaiduDNS
+    '180.76.76.76',
+    '2400:da00::6666',
+
+    // CNNIC SDNS（中国互联网络信息中心）
+    '1.2.4.8',
+    '210.2.4.8',
+    '2001:dc7:1000::1',
+
+    // 360 安全 DNS
+    '101.226.4.6',
+    '218.30.118.6',
+    '123.125.81.6',
+    '140.207.198.6',
+    '2400:8800:1::6',
+    '2400:8800:2::6',
+
+    // 火山引擎（字节跳动）
+    '180.184.1.1',
+    '180.184.2.2',
+
+    // OneDNS（微步在线，拦截版/纯净版/家庭版）
+    '117.50.11.11',
+    '117.50.22.22',
+    '52.80.66.66',
+    '117.50.10.10',
+    '52.80.52.52',
+    '117.50.60.30',
+    '52.80.60.30',
+    '2400:7fc0:849e:200::4',
+    '2404:c2c0:85d8:901::4',
+    '2400:7fc0:849e:200::8',
+    '2404:c2c0:85d8:901::8',
+
+    // 清华大学 TUNA
+    '101.6.6.6',
+    '2001:da8::666',
+
+    // 下一代互联网国家工程中心（IPv6 公共 DNS）
+    '240c::6666',
+    '240c::6644',
+
+    // 中国科学技术大学（教育网防污染）
+    '202.141.162.123',
+    '202.141.178.13',
+
+    // Quad101（TWNIC，中国台湾）
+    '101.101.101.101',
+    '101.102.103.104',
+    '2001:de4::101',
+    '2001:de4::102',
+
+    // ==================== 国外 ====================
+
+    // Cloudflare
+    '1.1.1.1',
+    '1.0.0.1',
+    '1.1.1.2',
+    '1.0.0.2',
+    '1.1.1.3',
+    '1.0.0.3',
+    '2606:4700:4700::1111',
+    '2606:4700:4700::1001',
+    '2606:4700:4700::1112',
+    '2606:4700:4700::1002',
+    '2606:4700:4700::1113',
+    '2606:4700:4700::1003',
+
+    // Google Public DNS
+    '8.8.8.8',
+    '8.8.4.4',
+    '2001:4860:4860::8888',
+    '2001:4860:4860::8844',
+    '2001:4860:4860::6464',
+    '2001:4860:4860::64',
+
+    // Quad9（推荐 Secure / Secured / Unsecured / ECS）
+    '9.9.9.9',
+    '9.9.9.10',
+    '9.9.9.11',
+    '149.112.112.9',
+    '149.112.112.10',
+    '149.112.112.11',
+    '149.112.112.112',
+    '2620:fe::fe',
+    '2620:fe::9',
+    '2620:fe::10',
+    '2620:fe::11',
+
+    // Cisco OpenDNS（含 FamilyShield/DoH）
+    '208.67.222.222',
+    '208.67.220.220',
+    '208.67.222.123',
+    '208.67.220.123',
+    '146.112.41.2',
+    '146.112.41.3',
+    '146.112.41.4',
+    '146.112.41.5',
+    '2620:119:35::35',
+    '2620:119:53::53',
+    '2620:119:35::123',
+    '2620:119:53::123',
+    '2620:119:fc::2',
+    '2620:119:fc::3',
+    '2620:119:fc::4',
+    '2620:119:fc::5',
+    '2620:0:ccc::2',
+    '2620:0:ccd::2',
+
+    // AdGuard DNS（含家庭版/无过滤版）
+    '94.140.14.14',
+    '94.140.15.15',
+    '94.140.14.15',
+    '94.140.15.16',
+    '94.140.14.140',
+    '94.140.14.141',
+    '2a10:50c0::ad1:ff',
+    '2a10:50c0::ad2:ff',
+    '2a10:50c0::bad1:ff',
+    '2a10:50c0::bad2:ff',
+    '2a10:50c0::1:ff',
+    '2a10:50c0::2:ff',
+
+    // Control D（免费解析 0-5 档 + DoH/DoT 引导端点）
+    '76.76.2.0',
+    '76.76.2.1',
+    '76.76.2.2',
+    '76.76.2.3',
+    '76.76.2.4',
+    '76.76.2.5',
+    '76.76.2.11',
+    '76.76.10.0',
+    '76.76.10.1',
+    '76.76.10.2',
+    '76.76.10.3',
+    '76.76.10.4',
+    '76.76.10.5',
+    '76.76.10.11',
+    '76.76.19.19',
+    '76.223.122.150',
+    '2606:1a40::',
+    '2606:1a40::1',
+    '2606:1a40::2',
+    '2606:1a40::3',
+    '2606:1a40::4',
+    '2606:1a40::5',
+    '2606:1a40::11',
+    '2606:1a40:1::',
+    '2606:1a40:1::1',
+    '2606:1a40:1::2',
+    '2606:1a40:1::3',
+    '2606:1a40:1::4',
+    '2606:1a40:1::5',
+    '2606:1a40:1::11',
+
+    // CleanBrowsing（安全/家庭/成人版 IPv6）
+    '185.228.168.9',
+    '185.228.169.9',
+    '185.228.168.10',
+    '185.228.169.11',
+    '185.228.168.168',
+    '185.228.169.168',
+    '2a0d:2a00:1::',
+    '2a0d:2a00:1::1',
+    '2a0d:2a00:1::2',
+    '2a0d:2a00:2::',
+    '2a0d:2a00:2::1',
+    '2a0d:2a00:2::2',
+
+    // Yandex DNS（Basic/Safe/Family）
+    '77.88.8.8',
+    '77.88.8.1',
+    '77.88.8.88',
+    '77.88.8.2',
+    '77.88.8.7',
+    '77.88.8.3',
+    '2a02:6b8::feed:0ff',
+    '2a02:6b8:0:1::feed:0ff',
+    '2a02:6b8::feed:bad',
+    '2a02:6b8:0:1::feed:bad',
+    '2a02:6b8::feed:a11',
+    '2a02:6b8:0:1::feed:a11',
+
+    // Neustar UltraDNS
+    '156.154.70.1',
+    '156.154.71.1',
+    '156.154.70.2',
+    '156.154.71.2',
+    '2610:a1:1018::1',
+    '2610:a1:1019::1',
+
+    // Mullvad DNS（无过滤/广告/base/extended/family/all，公共服务已于 2026-11 关停，保留历史条目）
+    '194.242.2.2',
+    '194.242.2.3',
+    '194.242.2.4',
+    '194.242.2.5',
+    '194.242.2.6',
+    '194.242.2.9',
+    '2a07:e340::2',
+    '2a07:e340::3',
+    '2a07:e340::4',
+    '2a07:e340::5',
+    '2a07:e340::6',
+    '2a07:e340::9',
+
+    // Hurricane Electric
+    '74.82.42.42',
+    '2001:470:20::2',
+
+    // DNS.SB
+    '185.222.222.222',
+    '45.11.45.11',
+    '2a09::',
+    '2a11::',
+
+    // Level3 / Lumen
+    '4.2.2.1',
+    '4.2.2.2',
+    '4.2.2.3',
+    '4.2.2.4',
+    '4.2.2.5',
+    '4.2.2.6',
+
+    // Comodo Secure DNS
+    '8.26.56.26',
+    '8.20.247.20',
+
+    // Neustar UltraDNS（原 Verisign Public DNS，2020-12 转让至 Neustar）
+    '64.6.64.6',
+    '64.6.65.6',
+
+    // Oracle OCI Recursive DNS（原 Dyn）
+    '216.146.35.35',
+    '216.146.36.36',
+  ].map(canonicalIp),
+);
+
+// 公共 DNS 的域名关键字列表；host 包含任一关键字即视为公共 DNS（大小写不敏感）
+const commonDnsKeywords = [
   // ==================== 国内 ====================
 
   // 阿里 AliDNS（阿里云）
-  '223.5.5.5',
-  '223.6.6.6',
-  '2400:3200::1',
-  '2400:3200:baba::1',
   'alidns',
 
   // 腾讯 DNSPod（腾讯云）
-  '119.29.29.29',
-  '119.28.28.28',
-  '182.254.116.116',
-  '182.254.118.118',
-  '1.12.12.12',
-  '120.53.53.53',
-  '2402:4e00::',
-  '2402:4e00:1::',
   'doh.pub',
   'dot.pub',
   'dns.pub',
   'dnspod',
 
-  // 114DNS（南京信风）
-  '114.114.114.114',
-  '114.114.115.115',
-  '114.114.114.119',
-  '114.114.115.119',
-  '114.114.114.110',
-  '114.114.115.110',
-
   // 百度 BaiduDNS
-  '180.76.76.76',
-  '2400:da00::6666',
   'dns.baidu',
 
   // CNNIC SDNS（中国互联网络信息中心）
-  '1.2.4.8',
-  '210.2.4.8',
-  '2001:dc7:1000::1',
   'cnnic',
 
   // 360 安全 DNS
-  '101.226.4.6',
-  '218.30.118.6',
-  '123.125.81.6',
-  '140.207.198.6',
-  '2400:8800:1::6',
-  '2400:8800:2::6',
   'doh.360',
   'dot.360',
   'dns.360',
 
-  // 火山引擎（字节跳动）
-  '180.184.1.1',
-  '180.184.2.2',
-
   // OneDNS（微步在线，拦截版/纯净版/家庭版）
-  '117.50.11.11',
-  '117.50.22.22',
-  '52.80.66.66',
-  '117.50.10.10',
-  '52.80.52.52',
-  '117.50.60.30',
-  '52.80.60.30',
-  '2400:7fc0:849e:200::4',
-  '2404:c2c0:85d8:901::4',
-  '2400:7fc0:849e:200::8',
-  '2404:c2c0:85d8:901::8',
   'onedns.net',
 
-  // 清华大学 TUNA
-  '101.6.6.6',
-  '2001:da8::666',
-
-  // 下一代互联网国家工程中心（IPv6 公共 DNS）
-  '240c::6666',
-  '240c::6644',
-
-  // 中国科学技术大学（教育网防污染）
-  '202.141.162.123',
-  '202.141.178.13',
-
   // Quad101（TWNIC，中国台湾）
-  '101.101.101.101',
-  '101.102.103.104',
-  '2001:de4::101',
-  '2001:de4::102',
   'quad101',
   'twnic',
 
   // ==================== 国外 ====================
 
   // Cloudflare
-  '1.1.1.1',
-  '1.0.0.1',
-  '1.1.1.2',
-  '1.0.0.2',
-  '1.1.1.3',
-  '1.0.0.3',
-  '2606:4700:4700::1111',
-  '2606:4700:4700::1001',
-  '2606:4700:4700::1112',
-  '2606:4700:4700::1002',
-  '2606:4700:4700::1113',
-  '2606:4700:4700::1003',
   'dns.cloudflare',
   'cloudflare-dns',
   'one.one.one.one',
 
   // Google Public DNS
-  '8.8.8.8',
-  '8.8.4.4',
-  '2001:4860:4860::8888',
-  '2001:4860:4860::8844',
-  '2001:4860:4860::6464',
-  '2001:4860:4860::64',
   'dns.google',
 
   // Quad9（推荐 Secure / Secured / Unsecured / ECS）
-  '9.9.9.9',
-  '9.9.9.10',
-  '9.9.9.11',
-  '149.112.112.9',
-  '149.112.112.10',
-  '149.112.112.11',
-  '149.112.112.112',
-  '2620:fe::fe',
-  '2620:fe::9',
-  '2620:fe::10',
-  '2620:fe::11',
   'quad9',
 
   // Cisco OpenDNS（含 FamilyShield/DoH）
-  '208.67.222.222',
-  '208.67.220.220',
-  '208.67.222.123',
-  '208.67.220.123',
-  '146.112.41.2',
-  '146.112.41.3',
-  '146.112.41.4',
-  '146.112.41.5',
-  '2620:119:35::35',
-  '2620:119:53::53',
-  '2620:119:35::123',
-  '2620:119:53::123',
-  '2620:119:fc::2',
-  '2620:119:fc::3',
-  '2620:119:fc::4',
-  '2620:119:fc::5',
-  '2620:0:ccc::2',
-  '2620:0:ccd::2',
   'opendns',
 
   // AdGuard DNS（含家庭版/无过滤版）
-  '94.140.14.14',
-  '94.140.15.15',
-  '94.140.14.15',
-  '94.140.15.16',
-  '94.140.14.140',
-  '94.140.14.141',
-  '2a10:50c0::ad1:ff',
-  '2a10:50c0::ad2:ff',
-  '2a10:50c0::bad1:ff',
-  '2a10:50c0::bad2:ff',
-  '2a10:50c0::1:ff',
-  '2a10:50c0::2:ff',
   'adguard',
 
   // Control D（免费解析 0-5 档 + DoH/DoT 引导端点）
-  '76.76.2.0',
-  '76.76.2.1',
-  '76.76.2.2',
-  '76.76.2.3',
-  '76.76.2.4',
-  '76.76.2.5',
-  '76.76.2.11',
-  '76.76.10.0',
-  '76.76.10.1',
-  '76.76.10.2',
-  '76.76.10.3',
-  '76.76.10.4',
-  '76.76.10.5',
-  '76.76.10.11',
-  '76.76.19.19',
-  '76.223.122.150',
-  '2606:1a40::',
-  '2606:1a40::1',
-  '2606:1a40::2',
-  '2606:1a40::3',
-  '2606:1a40::4',
-  '2606:1a40::5',
-  '2606:1a40::11',
-  '2606:1a40:1::',
-  '2606:1a40:1::1',
-  '2606:1a40:1::2',
-  '2606:1a40:1::3',
-  '2606:1a40:1::4',
-  '2606:1a40:1::5',
-  '2606:1a40:1::11',
   'controld',
 
   // CleanBrowsing（安全/家庭/成人版 IPv6）
-  '185.228.168.9',
-  '185.228.169.9',
-  '185.228.168.10',
-  '185.228.169.11',
-  '185.228.168.168',
-  '185.228.169.168',
-  '2a0d:2a00:1::',
-  '2a0d:2a00:1::1',
-  '2a0d:2a00:1::2',
-  '2a0d:2a00:2::',
-  '2a0d:2a00:2::1',
-  '2a0d:2a00:2::2',
   'cleanbrowsing',
 
   // Yandex DNS（Basic/Safe/Family）
-  '77.88.8.8',
-  '77.88.8.1',
-  '77.88.8.88',
-  '77.88.8.2',
-  '77.88.8.7',
-  '77.88.8.3',
-  '2a02:6b8::feed:0ff',
-  '2a02:6b8:0:1::feed:0ff',
-  '2a02:6b8::feed:bad',
-  '2a02:6b8:0:1::feed:bad',
-  '2a02:6b8::feed:a11',
-  '2a02:6b8:0:1::feed:a11',
   'yandex',
 
-  // Neustar UltraDNS
-  '156.154.70.1',
-  '156.154.71.1',
-  '156.154.70.2',
-  '156.154.71.2',
-  '2610:a1:1018::1',
-  '2610:a1:1019::1',
-
   // Mullvad DNS（无过滤/广告/base/extended/family/all，公共服务已于 2026-11 关停，保留历史条目）
-  '194.242.2.2',
-  '194.242.2.3',
-  '194.242.2.4',
-  '194.242.2.5',
-  '194.242.2.6',
-  '194.242.2.9',
-  '2a07:e340::2',
-  '2a07:e340::3',
-  '2a07:e340::4',
-  '2a07:e340::5',
-  '2a07:e340::6',
-  '2a07:e340::9',
   'mullvad',
 
   // Hurricane Electric
-  '74.82.42.42',
-  '2001:470:20::2',
   'ordns.he.net',
 
   // DNS.SB
-  '185.222.222.222',
-  '45.11.45.11',
-  '2a09::',
-  '2a11::',
   'dns.sb',
   'doh.sb',
 
-  // Level3 / Lumen
-  '4.2.2.1',
-  '4.2.2.2',
-  '4.2.2.3',
-  '4.2.2.4',
-  '4.2.2.5',
-  '4.2.2.6',
-
   // Comodo Secure DNS
-  '8.26.56.26',
-  '8.20.247.20',
   'comodo',
-
-  // Neustar UltraDNS（原 Verisign Public DNS，2020-12 转让至 Neustar）
-  '64.6.64.6',
-  '64.6.65.6',
-
-  // Oracle OCI Recursive DNS（原 Dyn）
-  '216.146.35.35',
-  '216.146.36.36',
 
   // NextDNS
   'nextdns',
@@ -1514,7 +1580,7 @@ const chinaDNS = [
 ];
 const douyinDNS = ['180.184.1.1#直连', '180.184.2.2#直连'];
 const policyDNS = (group) => [
-  `1.1.1.1#${group}`,
+  `tcp://1.1.1.1#${group}`,
   `https://dns.google/dns-query#${group}`,
 ];
 const foreignDNS = policyDNS('默认代理');
@@ -1710,12 +1776,19 @@ function applyHostsToProxies(proxies, hosts) {
   });
 }
 
+/**
+ * 剥离 DNS 地址的 # 策略组后缀；
+ * 参数包含 direct 或 直连 时，强制改为 #DIRECT；
+ * 前缀为空（如仅写了 #DIRECT）时返回空串，避免无效条目被当成私有 DNS 保留
+ */
 function stripDnsSuffix(dns) {
   const str = String(dns);
   const hashIndex = str.indexOf('#');
   if (hashIndex === -1) return str;
 
   const prefix = str.slice(0, hashIndex).trim();
+  if (prefix.length === 0) return '';
+
   const suffix = str
     .slice(hashIndex + 1)
     .toLowerCase()
@@ -1726,8 +1799,65 @@ function stripDnsSuffix(dns) {
   return prefix;
 }
 
+/**
+ * 判断节点 server 是否为 IP 地址（IPv4 / IPv6），用于从节点域名集合中排除 IP 类型的 server。
+ * 严格校验：IPv4 每段 0-255 且不允许前导零；IPv6 支持压缩写法、方括号、zone id 与内嵌 IPv4。
+ */
 function isIpAddress(server) {
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(server) || server.includes(':');
+  if (typeof server !== 'string') return false;
+  const value = server.trim();
+  if (value.length === 0) return false;
+
+  const isIPv4 = (str) => {
+    const octets = str.split('.');
+    return octets.length === 4 && octets.every((octet) => /^(?:0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255);
+  };
+
+  if (isIPv4(value)) return true;
+
+  let candidate = value;
+  if (candidate.startsWith('[') && candidate.endsWith(']')) {
+    candidate = candidate.slice(1, -1);
+  }
+  const zoneIndex = candidate.indexOf('%');
+  if (zoneIndex !== -1) {
+    const zone = candidate.slice(zoneIndex + 1);
+    if (zone.length === 0 || /[\s%]/.test(zone)) return false;
+    candidate = candidate.slice(0, zoneIndex);
+  }
+  if (!candidate.includes(':')) return false;
+
+  const sections = candidate.split('::');
+  if (sections.length > 2) return false;
+
+  const countGroups = (section, allowIPv4Tail) => {
+    if (section.length === 0) return 0;
+
+    const tokens = section.split(':');
+    let groups = 0;
+
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (i === tokens.length - 1 && allowIPv4Tail && token.includes('.')) {
+        if (!isIPv4(token)) return null;
+        groups += 2;
+      } else if (/^[0-9a-fA-F]{1,4}$/.test(token)) {
+        groups += 1;
+      } else {
+        return null;
+      }
+    }
+
+    return groups;
+  };
+
+  if (sections.length === 2) {
+    const headGroups = countGroups(sections[0], false);
+    const tailGroups = countGroups(sections[1], true);
+    return headGroups !== null && tailGroups !== null && headGroups + tailGroups <= 7;
+  }
+
+  return countGroups(candidate, true) === 8;
 }
 
 function simplifyDomainPolicy(policy) {
@@ -1813,10 +1943,6 @@ function canonicalIp(ip) {
   if (bestStart < 0) return parts.join(':');
   return `${parts.slice(0, bestStart).join(':')}::${parts.slice(bestStart + bestLength).join(':')}`;
 }
-
-// 公共 DNS 名单拆成「IP 集合 + 域名关键字」：IP 精确比对（IPv6 归一化后），域名只匹配 host 部分
-const commonDnsIps = new Set(commonDnsList.filter((dns) => isIpAddress(dns)).map((dns) => canonicalIp(dns)));
-const commonDnsKeywords = commonDnsList.filter((dns) => !isIpAddress(dns));
 
 /**
  * 统一 DNS 列表写法：数组原样、单值包成数组、空值忽略，并剔除空白项
@@ -2010,7 +2136,7 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
       ? simplifyDomainPolicy(nodeDomainPolicies)
       : nodeDomainPolicies;
 
-  const originalFakeIpFilter = originalDnsConfig['fake-ip-filter'] || [];
+  const originalFakeIpFilter = toDnsList(originalDnsConfig['fake-ip-filter']);
   const proxyFakeIpFilter = originalFakeIpFilter.filter((pattern) => matchProxyDomain(pattern));
 
   // 动态构建策略组联动 DNS Policy（支持自定义路由 cn: true 绑定对应策略组出口的国内 DNS）
@@ -2121,9 +2247,9 @@ function main(config) {
 
   newConfig['rules'] = [
     ...prefixRules,
+    ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuic : []),
     ...priorityRules,
     ...functionalRules,
-    ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuic : []),
     'RULE-SET,geolocation-!cn,默认代理',
     ...functionalIpRules,
 

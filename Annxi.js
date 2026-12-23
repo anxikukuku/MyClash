@@ -338,7 +338,6 @@ const baseRuleProviders = {
   fakeip_filter: geosite('fakeip-filter'),
   connectcheck: geosite('connectivity-check'),
   cn: geosite('cn'),
-  douyin: geosite('douyin'),
 };
 
 // 策略组公共配置
@@ -1578,7 +1577,6 @@ const chinaDNS = [
   'https://doh.pub/dns-query#直连',
   'https://doh.360.cn/dns-query#直连',
 ];
-const douyinDNS = ['180.184.1.1#直连', '180.184.2.2#直连'];
 const policyDNS = (group) => [
   `tcp://1.1.1.1#${group}`,
   `https://dns.google/dns-query#${group}`,
@@ -2173,12 +2171,10 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
   const nameserverPolicy = {
     '*': 'system',
     'rule-set:private': 'system',
-    'rule-set:douyin': undefined,
   };
   for (const [provider, group, direct, customServers] of dnsPolicyGroups) {
     nameserverPolicy[`rule-set:${provider}`] ??= customServers ?? (direct ? chinaDNS : policyDNS(group));
   }
-  nameserverPolicy['rule-set:douyin'] ??= douyinDNS;
   delete nameserverPolicy['rule-set:cn'];
   delete nameserverPolicy['rule-set:geolocation-!cn'];
 

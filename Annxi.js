@@ -55,6 +55,9 @@ const ruleOptionsEnable = {
   过滤高倍率节点: false, // 是否过滤高倍率节点
   过滤非地区节点: true, // 是否过滤非地区节点
   屏蔽代理QUIC流量: false, // 是否屏蔽非国内目标的 QUIC 流量
+  屏蔽WebRTC泄漏: false, // 是否屏蔽非国内、非游戏的 WebRTC UDP 端口流量
+  Reality增强: true, // 是否为带 public-key/short-id 的 Reality 节点启用 support-x25519mlkem768
+  UDP节点平铺兜底: false, // 是否在 MATCH,默认代理 后平铺原订阅明确支持 udp: true 的节点作兜底
   优先国内DNS加速: true, // 是否优先使用国内DNS解析默认未命中规则域名
   代理IPV4优先: false, // 是否将订阅节点统一为 IPv4 优先（与“代理IPV6优先”同时开启时不生效）
   代理IPV6优先: false, // 是否将订阅节点统一为 IPv6 优先（与“代理IPV4优先”同时开启时不生效）
@@ -98,6 +101,11 @@ const excludeFilter =
 // 屏蔽代理QUIC流量
 const blockForeignQuic = [
   'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((OR,((RULE-SET,cn),(RULE-SET,cn_ip,no-resolve)))))),REJECT',
+];
+
+// 屏蔽 WebRTC UDP 泄漏流量（排除国内目标）
+const blockWebRtcRules = [
+  'AND,((NETWORK,UDP),(DST-PORT,3478-3479/5349-5350/19302-19309),(NOT,((RULE-SET,cn)))),REJECT',
 ];
 
 // 自动补全 udp: true 的代理协议类型（确保关闭禁用 QUIC 时节点也能正常转发 UDP 流量）
@@ -669,6 +677,7 @@ function filterAndNormalizeProxies(config) {
   const normalizedProxies = [];
   const rawNames = new Set();
   const proxyNames = new Set();
+  const originalUdpProxyNames = new Set();
 
   for (const rawProxy of filteredRawProxies) {
     if (rawNames.has(rawProxy.name)) continue;
@@ -688,6 +697,9 @@ function filterAndNormalizeProxies(config) {
     }
     if (normalized.name !== rawProxy.name) {
       renameMap.set(rawProxy.name, normalized.name);
+    }
+    if (rawProxy.udp === true) {
+      originalUdpProxyNames.add(normalized.name);
     }
     proxyNames.add(normalized.name);
     normalizedProxies.push(normalized);
@@ -715,7 +727,8 @@ function filterAndNormalizeProxies(config) {
   }
 
   const ipVersionPreference = getIpVersionPreference();
-  return filteredProxies.map((proxy) => {
+  const enableRealityEnhance = ruleOptionsEnable.Reality增强 === true;
+  const finalProxies = filteredProxies.map((proxy) => {
     const type = String(proxy.type ?? '').toLowerCase();
     const needsUdp =
       proxy.udp == null &&
@@ -723,13 +736,27 @@ function filterAndNormalizeProxies(config) {
         !(type === 'masque' && String(proxy.network ?? '').toLowerCase() === 'h3-l4proxy')) ||
         (type === 'snell' && Number(proxy.version) >= 3));
     const needsIpPref = ipVersionPreference && proxy['ip-version'] !== ipVersionPreference;
-    if (!needsUdp && !needsIpPref) return proxy;
+    const reality = proxy['reality-opts'];
+    const needsRealityEnhance =
+      enableRealityEnhance &&
+      reality &&
+      typeof reality === 'object' &&
+      typeof reality['public-key'] === 'string' &&
+      reality['public-key'].length > 0 &&
+      typeof reality['short-id'] === 'string' &&
+      reality['short-id'].length > 0 &&
+      reality['support-x25519mlkem768'] !== true;
+    if (!needsUdp && !needsIpPref && !needsRealityEnhance) return proxy;
     return {
       ...proxy,
       ...(needsUdp && { udp: true }),
       ...(needsIpPref && { 'ip-version': ipVersionPreference }),
+      ...(needsRealityEnhance && {
+        'reality-opts': { ...reality, 'support-x25519mlkem768': true },
+      }),
     };
   });
+  return { filteredProxies: finalProxies, originalUdpProxyNames };
 }
 
 // --- 构建地区策略组与排序 ---
@@ -2212,6 +2239,7 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
     'nameserver-policy': nameserverPolicy,
     'direct-nameserver': chinaDNS,
     'direct-nameserver-follow-policy': true,
+    ...(ruleOptionsEnable.屏蔽代理QUIC流量 && { 'prefer-h3': false }),
   };
 
   // 保留订阅中命中节点域名的 hosts 映射，避免未走 local-listen 劫持的专属域名失联
@@ -2247,10 +2275,72 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
 
 // --- 主入口 ---
 
+/**
+ * 收集配置中所有被引用的 rule-provider 名称（排除 rule-providers 自身定义）
+ */
+function collectRuleProviderReferences(value, references = new Set()) {
+  if (typeof value === 'string') {
+    for (const match of value.matchAll(/\bRULE-SET\s*,\s*([^,\s)]+)/gi)) {
+      references.add(match[1]);
+    }
+    for (const match of value.matchAll(/\brule-set:([^\s"'`]+)/gi)) {
+      match[1]
+        .replace(/[\])}.,;]+$/, '')
+        .split(',')
+        .forEach((name) => {
+          if (name) references.add(name);
+        });
+    }
+  } else if (Array.isArray(value)) {
+    value.forEach((item) => collectRuleProviderReferences(item, references));
+  } else if (value && typeof value === 'object') {
+    Object.entries(value).forEach(([key, item]) => {
+      if (key !== 'rule-providers') {
+        collectRuleProviderReferences(key, references);
+        collectRuleProviderReferences(item, references);
+      }
+    });
+  }
+  return references;
+}
+
+/**
+ * 清理在最终路由、DNS、sniffer 中均未被引用到的 rule-providers，避免无谓下载与内存占用
+ */
+function removeUnusedRuleProviders(result) {
+  const providers = result && result['rule-providers'];
+  if (!providers || typeof providers !== 'object' || Array.isArray(providers)) return;
+  const referenced = collectRuleProviderReferences(result);
+  Object.keys(providers).forEach((name) => {
+    if (!referenced.has(name)) delete providers[name];
+  });
+}
+
+/**
+ * 空策略组无损兼容：将 proxies 为空且无其他成员来源的策略组转为 include-all + 全排除过滤，
+ * 避免 Mihomo 初始配置校验报错，同时保留 empty-fallback 供运行时回退
+ */
+function normalizeEmptyProxyGroups(result) {
+  const groups = result && Array.isArray(result['proxy-groups']) ? result['proxy-groups'] : [];
+  groups.forEach((group) => {
+    if (!group || typeof group !== 'object') return;
+    if (!Array.isArray(group.proxies) || group.proxies.length !== 0) return;
+    const hasAlternativeSource =
+      group['include-all'] === true ||
+      group['include-all-proxies'] === true ||
+      group['include-all-providers'] === true ||
+      (Array.isArray(group.use) && group.use.length > 0);
+    if (hasAlternativeSource) return;
+    delete group.proxies;
+    group['include-all'] = true;
+    group['exclude-filter'] = '.*';
+  });
+}
+
 function main(config) {
   const newConfig = {};
 
-  const filteredProxies = filterAndNormalizeProxies(config);
+  const { filteredProxies, originalUdpProxyNames } = filterAndNormalizeProxies(config);
 
   const generatedRegionGroups = ruleOptionsEnable.极简国内外分流模式
     ? []
@@ -2271,8 +2361,22 @@ function main(config) {
   newConfig['dns'] = dns;
   newConfig['hosts'] = hosts;
 
+  const udpFallbackRules =
+    ruleOptionsEnable.UDP节点平铺兜底 === true
+      ? mappedProxies
+          .filter(
+            (proxy) =>
+              proxy &&
+              originalUdpProxyNames.has(proxy.name) &&
+              typeof proxy.name === 'string' &&
+              !proxy.name.includes(','),
+          )
+          .map((proxy) => `MATCH,${proxy.name}`)
+      : [];
+
   newConfig['rules'] = [
     ...prefixRules,
+    ...(ruleOptionsEnable.屏蔽WebRTC泄漏 ? blockWebRtcRules : []),
     ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuic : []),
     ...priorityRules,
     ...functionalRules,
@@ -2281,6 +2385,7 @@ function main(config) {
 
     // 兜底规则
     'MATCH,默认代理',
+    ...udpFallbackRules,
     // 当代理 UDP 流量没有匹配上支持 UDP 的节点时，会继续往 MATCH 后面匹配，内核默认行为是 DIRECT，此处做拒绝处理
     'NETWORK,UDP,REJECT',
   ];
@@ -2334,6 +2439,18 @@ function main(config) {
       '+.push.apple.com',
     ],
     'skip-dst-address': [
+      '1.1.1.1/32',
+      '1.0.0.1/32',
+      '8.8.8.8/32',
+      '8.8.4.4/32',
+      '9.9.9.9/32',
+      '149.112.112.112/32',
+      '208.67.222.222/32',
+      '208.67.220.220/32',
+      '2606:4700:4700::1111/128',
+      '2606:4700:4700::1001/128',
+      '2001:4860:4860::8888/128',
+      '2001:4860:4860::8844/128',
       '91.105.192.0/23',
       '91.108.4.0/22',
       '91.108.8.0/21',
@@ -2372,6 +2489,9 @@ function main(config) {
   newConfig['proxies'] = [...mappedProxies, ...directProxies];
   newConfig['proxy-groups'] = [globalGroup, ...orderedSubGroups];
   newConfig['rule-providers'] = finalRuleProviders;
+
+  removeUnusedRuleProviders(newConfig);
+  normalizeEmptyProxyGroups(newConfig);
 
   return newConfig;
 }

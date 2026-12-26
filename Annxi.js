@@ -49,8 +49,9 @@ const ruleOptionsEnable = {
   生成地区负载均衡组: true, // 是否为每个地区生成嵌套的负载均衡组
   隐藏地区手动选择组: false, // 是否隐藏地区手动选择策略组
   分流组添加所有节点: false, // 是否为分流策略组添加所有节点
-  生成高低倍率组: false, // 是否单独生成低倍率与高倍率节点策略组
-  生成家宽节点组: true, // 是否生成家宽（住宅/原生 IP）节点策略组
+  低倍率节点: false, // 是否单独生成低倍率节点策略组
+  高倍率节点: false, // 是否单独生成高倍率节点策略组
+  家宽节点: true, // 是否生成家宽（住宅/原生 IP）节点策略组
   过滤低倍率节点: false, // 是否过滤低倍率节点
   过滤高倍率节点: false, // 是否过滤高倍率节点
   过滤非地区节点: true, // 是否过滤非地区节点
@@ -271,7 +272,7 @@ const rateRegionDefinitions = [
   {
     name: lowRateRegionName,
     regex:
-      /^(?!.*(?:剩|期)).*(?:(?<![\d.])0(?:\.[0-5]|[*×✕✖⨯⨉倍]|x(?![A-Za-z])))|(?:(?:[*×✕✖⨯⨉]|(?<![A-Za-z])x)0(?:\.[0-5]\d*)?(?![\d.]))|^(?!.*(?:客户端|软件)).*下载|低倍|免费|实验性|(?<![A-Za-z])free(?![A-Za-z])/i,
+      /^(?!.*(?:剩|期)).*(?:(?<![\d.])0(?:\.[0-5]|[*×✕✖⨯⨉倍]|x(?![A-Za-z])))|(?:(?:[*×✕✖⨯⨉]|(?<![A-Za-z])x)0(?:\.[0-5]\d*)?(?![\d.]))|^(?!.*(?:客户端|软件)).*下载|低倍|实验性|(?<![A-Za-z])free(?![A-Za-z])/i,
     icon: `${iconBaseUrl}Available.svg`,
   },
   {
@@ -581,8 +582,11 @@ const userNodeNames =
 const flagRegex = /\p{RGI_Emoji_Flag_Sequence}/v;
 function normalizeProxyName(proxy) {
   const originalName = proxy.name;
-  const flag = originalName.match(flagRegex)?.[0];
-  const nameWithoutFlag = (flag ? originalName.replace(flag, '') : originalName).replace(/\s+/g, ' ').trim();
+  const strippedName = toMatchableName(originalName);
+  if (!strippedName.trim()) return proxy;
+
+  const flag = strippedName.match(flagRegex)?.[0];
+  const nameWithoutFlag = (flag ? strippedName.replace(flag, '') : strippedName).replace(/\s+/g, ' ').trim();
   const matchedRegions = getMatchedRegions(originalName);
   const regionFlag = flag || matchedRegions.find((region) => region.flag)?.flag;
   const normalizedName = regionFlag
@@ -872,8 +876,7 @@ function createRegionGroup(name, icon, proxies, userNodes) {
 function buildRegionGroups(filteredProxies) {
   const activeRegions = getActiveRegionDefinitions();
   const currentAllRegions = [...activeRegions, ...extraNodeGroupDefinitions];
-  const generateRateGroupEnabled = ruleOptionsEnable.生成高低倍率组;
-  const generateHomeGroupEnabled = ruleOptionsEnable.生成家宽节点组;
+  const isExtraGroupEnabled = (region) => Boolean(ruleOptionsEnable[region.name]);
   const regionGroups = Object.fromEntries(currentAllRegions.map(({ name }) => [name, []]));
   const otherProxies = [];
 
@@ -893,11 +896,7 @@ function buildRegionGroups(filteredProxies) {
   const userRegionNodes = (name) =>
     userNodeNames.filter((node) => Compatible_With_Bettbox.nodeRegions[node]?.includes(name));
 
-  const isExtraGroupEnabled = (region) => {
-    if (rateRegionDefinitions.includes(region)) return generateRateGroupEnabled;
-    if (homeRegionDefinitions.includes(region)) return generateHomeGroupEnabled;
-    return true;
-  };
+
 
   const regionDefs = [
     ...currentAllRegions.filter(
